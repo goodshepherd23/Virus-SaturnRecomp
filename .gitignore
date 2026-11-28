@@ -1,0 +1,18 @@
+# Never commit game data, BIOS or the player's files.
+/bios/
+/game/
+/out/
+/work/
+/runtime/
+/dist/
+/script/
+/Play-English.cmd
+*.bin
+*.cue
+*.chd
+*.iso
+*.avi
+!/kit/game/console.bin
+__pycache__/
+*.pyc
+setup.log

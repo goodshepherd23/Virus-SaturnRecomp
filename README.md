@@ -1,0 +1,94 @@
+# Virus (Sega Saturn) in English, on SaturnRecomp
+
+Play Hudson's **Virus** (Sega Saturn, 1997) **in English** natively on Windows, on
+[SaturnRecomp](https://github.com/sonsegajp/SaturnRecomp) by sonsegajp, an experimental clean-room Sega Saturn
+runtime. This kit contains a complete English translation of disc 1 and a tool that applies it to your own
+disc.
+
+> **You need your own game and BIOS.** This kit contains no Sega BIOS, no game data and no SaturnRecomp code.
+> It ships only the English text, an original 6x12 font and the new title-card lettering. On first launch it
+> builds SaturnRecomp from the author's public source and makes the English disc from your disc.
+
+## What's translated
+
+- **All of disc 1's text**: about 27,000 lines of dialogue, Sarge's thoughts, hotspot names, items and item
+  descriptions, the STAND glossary, shops, menus, system messages and the mini-game programs.
+- **Chapter title cards**: 感染 is replaced with "Infection" in the card style (Infection #01 to #06).
+- Already English on the original disc and unchanged: the title screen, command bar, save screens and the
+  English chapter names.
+
+Still Japanese: spoken dialogue (the voice acting is not subtitled beyond the original text boxes).
+
+## What you need
+
+- Windows 10 or 11, 64-bit, with a Vulkan-capable GPU.
+- **Virus (Japan), disc 1, product T-14304G V1.001**, as a Redump-style **CUE/BIN** (track 1 MODE1/2352 plus
+  the audio track), dumped from your own disc. The patcher checks every file it changes, so a modified or
+  different version is refused.
+- **A Sega Saturn BIOS** dumped from your own console (512 KB). Japanese v1.01 is the one tested; the JP v1.003
+  BIOS does not boot in this runtime.
+- About **2 GB** of free space and an internet connection for the first launch.
+
+## Install
+
+Extract the release zip anywhere and run `Virus.exe`. On first launch a setup window opens:
+
+1. It asks for your Saturn BIOS, then your Virus disc 1 `.cue`, and checks both.
+2. It downloads a portable MSYS2 (GCC and Python, about 1 GB, kept in `tools\` in the data folder), verified
+   by checksum.
+3. It downloads SaturnRecomp at a fixed commit (`26c9715`), applies the runtime fixes from the Baroque kit and
+   builds the runtime (5 to 10 minutes).
+4. It makes the English disc from your disc (about a minute) in `english\` in the data folder.
+5. The game starts. Later launches start straight away.
+
+| Command | What it does |
+| --- | --- |
+| `Virus.exe` | play (sets up first if needed) |
+| `Virus.exe --setup` | choose another disc or BIOS |
+| `Virus.exe --repatch` | remake the English disc (after a kit update) |
+| `Virus.exe --rebuild` | rebuild the runtime from source |
+
+Setup skips the disc question when it finds a `.cue` in a `disc` folder next to `Virus.exe` or in the data
+folder.
+
+## Controls
+
+| Saturn | Keyboard | Xbox-style controller |
+| --- | --- | --- |
+| D-pad | Arrow keys or WASD | D-pad or left stick |
+| Start | Enter | Start |
+| A / B / C | Z / X / C | A / B / RB |
+| X / Y / Z | R / T / Y | X / Y / LB |
+| L / R | Q / E | LT / RT |
+
+**F1** opens the runtime's settings. **Esc** quits. The game starts fullscreen; turn that off in F1 or with
+`Fullscreen=0` in `settings.ini`.
+
+## Where your files live
+
+Everything personal is in `%LOCALAPPDATA%\Virus-SaturnRecomp`: `bios\`, `game\backup.bin` (your saves),
+`settings.ini`, `english\` (the English disc made from yours) and the build cache. Updating the app folder
+leaves it alone. Put an empty `portable.txt` next to `Virus.exe` to keep everything in the app folder instead.
+
+## Known limits
+
+- Disc 1 only. Discs 2 and 3 are not translated yet.
+- Some text boxes use their full three lines, and the third line can touch the command bar, as long Japanese
+  boxes do.
+- Only the opening of chapter 1 and the save screens have been checked in play so far. Please report any box
+  that runs off its window or any line that reads wrong, with the scene, so it can be fixed.
+
+## How it works
+
+The translation lives in `kit\patch\english.json` as English text keyed by file offset (with only a checksum of
+each Japanese line). `kit\patch\apply.py` reads the Japanese script from your disc, puts the English in, draws
+two 6-pixel letters into each kanji glyph of the game font, repacks the strings within each scene's memory
+limits, rebuilds the title cards, and writes a new CUE/BIN with valid sector checksums. Everything else comes
+from your disc.
+
+## Credits and licence
+
+- Translation, patch tools, 6x12 font and this kit: MIT licensed, see `LICENSE`.
+- [SaturnRecomp](https://github.com/sonsegajp/SaturnRecomp) by sonsegajp, built on your PC from its source.
+- Runtime fixes from the Baroque SaturnRecomp kit.
+- Virus (C) 1997 Hudson Soft. This is an unofficial fan translation; it is not affiliated with Hudson or Konami.

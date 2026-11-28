@@ -1,0 +1,17 @@
+# Virus (Japan, T-14304G, disc 1 of 3) in English, on the SaturnRecomp runtime.
+# setup.ps1 writes game.toml from this template. The English disc is made by setup from your own disc.
+[game]
+name       = "Virus"
+prefix     = "virus"
+product_no = "T-14304G"
+disc       = "../english/Virus (English).cue"
+bios       = "../bios/saturn.bin"   # your own Saturn BIOS dump (JP v1.01 tested)
+
+[[module]]
+name        = "main"
+file        = "/1ST_READ.PRG"
+cpu         = "sh2"
+compression = "none"
+load_addr   = 0x06004000
+entry       = 0x06004000
+first_read  = true

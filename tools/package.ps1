@@ -1,0 +1,36 @@
+# Builds Virus.exe and the release zip: dist\Virus-SaturnRecomp-v<version>-windows-x64.zip
+# Run tools\export_kit.py first so kit\patch is current.
+# Needs a MinGW-w64 gcc (MSYS2 mingw64). Usage: powershell -File tools\package.ps1 [-Gcc C:\msys64\mingw64\bin\gcc.exe]
+param([string]$Gcc = 'C:\msys64\mingw64\bin\gcc.exe')
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent $PSScriptRoot
+$version = (Get-Content -LiteralPath "$repo\kit\kit-version.txt" -Raw).Trim()
+$runtimeVersion = (Get-Content -LiteralPath "$repo\kit\runtime-version.txt" -Raw).Trim()
+$patchVersion = (Get-Content -LiteralPath "$repo\kit\patch-version.txt" -Raw).Trim()
+$stage = "$repo\dist\stage"
+$zip = "$repo\dist\Virus-SaturnRecomp-v$version-windows-x64.zip"
+
+if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
+$env:PATH = (Split-Path -Parent $Gcc) + ';' + $env:PATH
+& $Gcc -O2 -std=c11 -Wall -Wextra -municode -mwindows -static "-DKIT_VER=$version" "-DRUNTIME_VER=$runtimeVersion" `
+    "-DPATCH_VER=$patchVersion" "$repo\launcher\virus_launcher.c" -ladvapi32 -o "$stage\Virus.exe"
+if ($LASTEXITCODE -ne 0) { throw 'launcher build failed' }
+
+Copy-Item -LiteralPath "$repo\kit" -Destination "$stage\kit" -Recurse
+# (-Include is ignored with -LiteralPath on PowerShell 5.1, so filter by name explicitly)
+Get-ChildItem -LiteralPath "$stage\kit" -Recurse -Force | Where-Object { $_.Name -in '__pycache__', 'setup.log' -or $_.Extension -eq '.pyc' } |
+    Sort-Object FullName -Descending | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item -LiteralPath "$repo\README.md", "$repo\LICENSE" -Destination $stage
+
+# Refuse to ship anything that looks like game data or Japanese script text.
+$bad = Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object {
+    $_.Extension -in '.bin', '.iso', '.cue', '.chd', '.avi' -and $_.Name -ne 'console.bin' }
+if ($bad) { throw "game-like files in the stage: $($bad.FullName -join ', ')" }
+foreach ($j in Get-ChildItem -LiteralPath "$stage\kit\patch" -Filter *.json) {
+    if ([IO.File]::ReadAllText($j.FullName) -match '[\u3040-\u30ff\u4e00-\u9fff]') { throw "Japanese text in $($j.Name)" }
+}
+
+if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
+Compress-Archive -Path "$stage\*" -DestinationPath $zip
+Get-Item -LiteralPath $zip | Select-Object Name, Length
