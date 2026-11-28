@@ -31,7 +31,10 @@ Still Japanese: spoken dialogue (the voice acting is not subtitled beyond the or
 
 ## Install
 
-Extract the release zip anywhere and run `Virus.exe`. On first launch a setup window opens:
+**Quiver Launcher or RecompLauncher:** add Virus (English) from the catalog. RecompLauncher asks for your
+disc 1 `.cue` and BIOS, runs the whole setup for you, and shows the game's settings.
+
+**By hand:** extract the release zip anywhere and run `Virus.exe`. On first launch a setup window opens:
 
 1. It asks for your Saturn BIOS, then your Virus disc 1 `.cue`, and checks both.
 2. It downloads a portable MSYS2 (GCC and Python, about 1 GB, kept in `tools\` in the data folder), verified

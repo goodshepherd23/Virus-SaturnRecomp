@@ -22,6 +22,7 @@ Copy-Item -LiteralPath "$repo\kit" -Destination "$stage\kit" -Recurse
 Get-ChildItem -LiteralPath "$stage\kit" -Recurse -Force | Where-Object { $_.Name -in '__pycache__', 'setup.log' -or $_.Extension -eq '.pyc' } |
     Sort-Object FullName -Descending | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item -LiteralPath "$repo\README.md", "$repo\LICENSE" -Destination $stage
+Copy-Item -LiteralPath "$repo\recomplauncher.json", "$repo\prepare-virus.cmd" -Destination $stage   # RecompLauncher reads these at the zip's top
 
 # Refuse to ship anything that looks like game data or Japanese script text.
 $bad = Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object {
