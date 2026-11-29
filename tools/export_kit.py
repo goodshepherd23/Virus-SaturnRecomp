@@ -20,6 +20,15 @@ TOOLS = ['build.py', 'cdsector.py', 'font6x12.py', 'lzss.py', 'skans.py', 'dump_
          'dump_extra.py', 'scriptpath.py']
 
 
+def wrap_sub(en, width=44):
+    """Subtitle lines: keep '|' breaks, wrap anything longer than width (the runtime draws lines as given)."""
+    import textwrap
+    parts = en.split('|')
+    if all(len(p) <= width for p in parts):
+        return en
+    return '|'.join(textwrap.wrap(' '.join(p.strip() for p in parts), width))
+
+
 def crc(s):
     return zlib.crc32(s.encode('utf-8')) & 0xFFFFFFFF
 
@@ -49,8 +58,19 @@ def main():
         }
     json.dump(cards, open(os.path.join(OUT, 'cards.json'), 'w'), separators=(',', ':'))
 
+    # subtitles for spoken movies and voice clips: English only (script/subtitles.json holds the Japanese too)
+    subs_src = os.path.join(ROOT, 'script', 'subtitles.json')
+    nsubs = 0
+    if os.path.isfile(subs_src):
+        src_subs = json.load(open(subs_src, encoding='utf-8'))
+        kit_subs = {kind: {k: [[c['s'], c['e'], wrap_sub(c['en'])] for c in cues if c.get('en')]
+                           for k, cues in src_subs.get(kind, {}).items()} for kind in ('movies', 'voices')}
+        kit_subs = {kind: {k: v for k, v in d.items() if v} for kind, d in kit_subs.items()}
+        nsubs = sum(len(v) for d in kit_subs.values() for v in d.values())
+        json.dump(kit_subs, open(os.path.join(OUT, 'subtitles.json'), 'w', encoding='utf-8'), ensure_ascii=True,
+                  separators=(',', ':'))
     files = os.path.join(ROOT, 'work', 'files')
-    needed = ['VIRUS.BIN', 'VIRUS.IDX', 'FONT.DAT', '1ST_READ.PRG', 'ITEMDATA.BIN', 'DICTIO.BIN', 'TESHMES.BIN'] + \
+    needed = ['VIRUS.BIN', 'VIRUS.IDX', 'FONT.DAT', '1ST_READ.PRG', 'ITEMDATA.BIN', 'DICTIO.BIN', 'TESHMES.BIN', 'ADPCM.IDX'] + \
              [f'SKANS0{k}.BIN' for k in range(1, 7)]
     src = {n: hashlib.sha1(open(os.path.join(files, n), 'rb').read()).hexdigest() for n in needed}
     json.dump(src, open(os.path.join(OUT, 'source.json'), 'w'), indent=1)
@@ -58,7 +78,8 @@ def main():
     for t in TOOLS:
         shutil.copy(os.path.join(ROOT, 'tools', t), os.path.join(OUT, 'tools', t))
     n = sum(len(v) for v in english.values())
-    print(f'kit/patch: {n} English lines in {len(english)} files, {len(cards)} title cards, {len(TOOLS)} tools')
+    print(f'kit/patch: {n} English lines in {len(english)} files, {len(cards)} title cards, '
+          f'{nsubs} subtitle lines, {len(TOOLS)} tools')
 
 
 if __name__ == '__main__':

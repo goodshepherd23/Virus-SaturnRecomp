@@ -79,6 +79,17 @@
       "defaults": {"Video/Antialiasing": "0"}
     },
     {
+      "id": "subtitles",
+      "label": "Subtitles",
+      "group": "Picture",
+      "help": "English subtitles for the spoken movies and voice lines that have no text box.",
+      "choices": [
+        {"label": "On", "set": {"Video/Subtitles": "1"}},
+        {"label": "Off", "set": {"Video/Subtitles": "0"}}
+      ],
+      "defaults": {"Video/Subtitles": "1"}
+    },
+    {
       "id": "volume",
       "label": "Volume",
       "group": "Audio",

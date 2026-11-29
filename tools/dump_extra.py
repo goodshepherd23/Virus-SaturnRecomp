@@ -7,6 +7,7 @@ ITEMDATA.BIN is a table of 40-byte records with a fixed 20-byte name field at +8
 Entries have the same shape as the VIRUS.BIN dumps, plus "fixed": true for fixed-width fields.
 """
 import json, os, re, struct, sys
+from dump_script import decode, loose_boxes
 
 SJ = rb'[\x81-\x9f\xe0-\xef][\x40-\xfc]'
 JPCHARS = re.compile('[぀-ヿ一-鿿]')
@@ -42,20 +43,20 @@ def pointer_strings(d, base):
         if 0 <= p < len(d):
             refs.setdefault(p, []).append(i)
     out = []
+    seen = set()
     for m in re.finditer(rb'(?:' + SJ + rb'|[\x20-\x7e])+\x00', d):
         st = m.start()
         if st not in refs or not re.search(SJ, m.group()):
             continue
-        try:
-            jp = m.group()[:-1].decode('shift_jis')
-        except UnicodeDecodeError:
-            continue
-        if len(JPCHARS.findall(jp)) < 1:
+        jp = decode(m.group()[:-1])
+        if jp is None or len(JPCHARS.findall(jp)) < 1:
             continue
         end = m.end()
         while end < len(d) and end % 4 and d[end] == 0:
             end += 1
+        seen.add(st)
         out.append({'off': st, 'len': end - st, 'refs': refs[st], 'jp': jp, 'en': ''})
+    out += list(loose_boxes(d, refs, seen))
     return out
 
 

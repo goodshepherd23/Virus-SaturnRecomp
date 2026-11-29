@@ -361,6 +361,7 @@ def main(track1, files, script, out):
                          + ', '.join(f'{k if isinstance(k, str) else "ov%02d" % k} +{b} B' for k, b in over))
     if overflow:
         print(f'WARNING: {len(overflow)} boxes over {MAXLINES} lines, e.g.', overflow[:3])
+        for o in overflow: print('  long:', o)
 
     # Chapter title cards, pre-built by tools/cards.py into work/cards (needs Pillow, so run separately).
     cards_dir = os.path.join(os.path.dirname(os.path.abspath(files)), 'cards')
