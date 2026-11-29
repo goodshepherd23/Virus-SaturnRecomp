@@ -78,6 +78,35 @@ def extract(track1, dest):
     return listing
 
 
+def write_subtitles(track1, files, dest):
+    """subtitles.txt for the runtime: sector runs of the spoken movies and voice clips, with English lines."""
+    path = os.path.join(HERE, 'subtitles.json')
+    if not os.path.isfile(path):
+        return 0
+    subs = json.load(open(path, encoding='utf-8'))
+    with open(track1, 'rb') as img:
+        listing = iso_files(img)
+    idx = open(os.path.join(files, 'ADPCM.IDX'), 'rb').read()
+    offs = struct.unpack('>%dI' % (len(idx) // 4), idx)
+    base, size = listing['ADPCM.DAT']
+    total = (size + 2047) // 2048
+    n = 0
+    with open(dest, 'w', encoding='utf-8', newline='\n') as f:
+        f.write('# Virus (English) subtitles for SaturnRecomp. Delete this file to turn subtitles off.\n')
+        for name, cues in sorted(subs.get('movies', {}).items()):
+            lba, size = listing[name]
+            f.write('@ %d %d M %s\n' % (lba, (size + 2047) // 2048, name))
+            for a, b, t in cues:
+                f.write('%d %d %s\n' % (a, b, t)); n += 1
+        for k, cues in sorted(subs.get('voices', {}).items(), key=lambda kv: int(kv[0])):
+            k = int(k)
+            nxt = offs[k + 1] if k + 1 < len(offs) else total
+            f.write('@ %d %d V voice%04d\n' % (base + offs[k], max(1, nxt - offs[k]), k))
+            for a, b, t in cues:
+                f.write('%d %d %s\n' % (a, b, t)); n += 1
+    return n
+
+
 def splice_card(d, card):
     """Put the English "Infec"/"tion" glyphs and line-1 positions into one SKANS file."""
     gp, glyphs = skans.find_glyph_block(d)
@@ -185,6 +214,9 @@ def main(cue, out):
         if len(tracks) > 1:
             f.write('FILE "Virus (English) (Track 2).bin" BINARY\n  TRACK 02 AUDIO\n'
                     '    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n')
+    n = write_subtitles(os.path.join(out, 'Virus (English) (Track 1).bin'), files, os.path.join(out, 'subtitles.txt'))
+    if n:
+        say(f'Subtitles: {n} lines for the spoken movies and voice clips.')
     shutil.rmtree(work, ignore_errors=True)
     say('Done.')
 

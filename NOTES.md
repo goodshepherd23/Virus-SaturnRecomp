@@ -83,3 +83,43 @@ Translator tools: `export_chunk.py`, `check_batch.py`, `apply_tr.py`, `propagate
 - Title cards 2-6 are built but only card 1 has been checked in-game.
 - Swap the Windows bitmap font (app936.fon) for an open-licensed 6x12 font before anything is shared.
 - Discs 2 and 3; packaging as a kit like Baroque-SaturnRecomp.
+
+## Missed lines found 2026-11-28 (while adding subtitles)
+- Every line naming U-10 Kirk (Tootenkirk) was skipped by the dumpers: his name starts with the NEC character
+  `Ⅱ` (0x8755), which Python's `shift_jis` rejects. The dumpers now fall back to `cp932` only when strict
+  decoding fails, so every other line keeps its text and checksum. 269 pointed-to lines were added.
+- Text-box strings that no 32-bit pointer reaches (or whose pointer's last byte is ASCII, so the scan started
+  a byte early) are now dumped by `loose_boxes()` in `tools/dump_script.py`: a `(qz##)m####...` string that
+  starts after a NUL, a RAM pointer or a control byte. Unreferenced ones are `fixed` (translated in place,
+  must fit). 102 more lines, e.g. the S13PROG Cut-NS tutorial, shop prompts, save-RAM errors and the
+  Tootenkirk phone greetings in 1ST_READ. `tools/find_undumped.py` lists anything still missed (0 now).
+- Translated in `script/batches/new_{a,b,c}.tsv` (ids from `work/new_unique.json`, applied by
+  `tools/apply_new.py`). Tootenkirk lines write the name explicitly (`{c1}Tootenkirk {c7}"..."`).
+
+## Subtitles for spoken movies and voice clips
+- Voices: `ADPCM.DAT` = 1481 AIFF-C clips ('APCM' chunk = CD-XA 4-bit ADPCM, 18.9 kHz mono; 18 sound groups
+  per 2324-byte sector payload, then 20 pad bytes). `ADPCM.IDX` = u32 BE sector offsets. `tools/xaclip.py`
+  decodes them. Movies: 143 Duck TrueMotion AVIs, 122 with DK4 ADPCM audio (ffmpeg decodes both).
+- Whisper (faster-whisper large-v3, `D:\Tools\whisper`, ffmpeg in `D:\Tools\ffmpeg`): `tools/transcribe.py`
+  (VAD on) and `tools/transcribe_full.py` (VAD off, word times). `tools/subs_match.py` scores each speech
+  segment against the script (character bigrams, furigana base + reading); under ~0.5 = no text box.
+  Almost every voiced line and movie already has a text box. Only OPA (opening narration, 15 cues) and
+  S090_1 (Sarge's Blue Metal voice-over, 39.5-168.5 s, 25 cues) have speech without one; OPB/OPC are music
+  (Whisper writes "ご視聴ありがとうございました" on silence; subs_view.py filters these).
+  Voice clips: `tools/transcribe_packed.py` joins clips into 28 s chunks (one 30 s Whisper window each;
+  per-clip runs cost a full window for a 4 s clip). The `m####` codes in boxes are not clip numbers.
+  Cue sources: `work/opa_subs.py`, `work/s090_subs.py` (JP + EN; timing: start -0.1 s, end +0.5 s,
+  at least 1.5 s, stops 0.15 s before the next). Lines are hand-wrapped with '|' at 44 characters.
+  `tools/subs_voices.py` scores whole clips; every low one was checked against all disc text
+  (`work/rawfind.py`) and with large-v3 (`work/careful_voices.py`). Result: 8 clips with no box
+  (216 227 235 240 640 1009 1010 1083, cues in `work/voice_subs.py`). Clips 351-418, 672, 685, 944,
+  1035, 1131, 1241, 1271, 1277 are spoken in English (STAND briefing, alarms). 1468-1480 are the
+  "don't play track 1" CD-player skit, never heard in game.
+- Runtime: `kit/patches/0009-subtitles.patch` (cdblock.c starts a run's clock when the game TAKES one of
+  its sectors with GetSectorData/GetThenDelete; hooking the drive's reads fired ~11 clips early, because
+  voice playback issues one long PlayDisc and the buffer fills ahead. Timed in emulated cycles; the
+  Nuklear overlay draws the line). Checked in game 2026-11-28 with a "voice clip N" file
+  (`work/voice_test_subs.py`, scripted pad `work/pad1.txt`): Sarge's opening thoughts showed 346-350
+  and 213-214, matching the transcripts. `apply.py` writes `subtitles.txt` beside
+  the English disc from `kit/patch/subtitles.json` (exported from `script/subtitles.json`).
+  `Subtitles=0` under [Video] in settings.ini turns them off (RecompLauncher setting "Subtitles").

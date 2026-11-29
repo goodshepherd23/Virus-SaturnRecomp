@@ -1,0 +1,365 @@
+Subtitles for spoken movies and voice clips.
+
+subtitles.txt (next to the disc image, or SATURN_SUBTITLES) lists sector runs
+(@ lba sectors M|V name) and timed lines. When the game takes a sector of a run
+from the CD block (GetSectorData), that run's clock starts in emulated cycles
+(the drive's read-ahead is ignored, so a voice clip starts when it plays); the overlay draws the current line in a box at the
+bottom while the settings panel is closed. Movie lines stop when the stream
+stops, so skipping a movie clears them. Subtitles=0 in settings.ini turns
+them off.
+
+--- a/runner/include/game_overlay.h	2026-09-05 23:23:18.000000000 -0600
++++ b/runner/include/game_overlay.h	2026-11-28 12:42:30.642565400 -0600
+@@ -36,6 +36,8 @@
+     unsigned interpolation_matches, interpolation_span;
+     const char *game_title;
+     const char *renderer_name;
++    /* Subtitle line(s) to draw over the game, newline-separated, or NULL. */
++    const char *subtitle;
+ } game_overlay_view;
+ 
+ typedef struct game_overlay_actions {
+--- a/runner/include/saturn.h	2026-11-28 01:02:53.000000000 -0600
++++ b/runner/include/saturn.h	2026-11-28 12:40:33.073490400 -0600
+@@ -758,6 +758,10 @@
+ void     cdb_tick(saturn *s);
+ void     cdb_periodic_maybe(saturn *s);
+ void     cdb_execute(saturn *s);
++/* Timed subtitles for streamed movies and voice clips (see cdblock.c). */
++void     cdb_subtitles_load(const char *path);
++void     cdb_subtitles_enable(int on);
++const char *cdb_subtitle_text(const saturn *s);
+ uint16_t cdb_read_dtr(saturn *s);
+ void     cdb_write_dtr(saturn *s, uint16_t value);
+ /* Re-evaluate (HIRQ & HMSK) and assert the CD block's interrupt line if any
+--- a/runner/src/cdblock.c	2026-11-28 01:02:53.000000000 -0600
++++ b/runner/src/cdblock.c	2026-11-28 19:51:43.155368000 -0600
+@@ -18,9 +18,12 @@
+  */
+ #include "saturn.h"
+ #include "disc.h"
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ 
++static void sub_sector(uint32_t lba, uint64_t clk);
++
+ /* ------------------------------------------------------------ constants */
+ 
+ /* CR1 high byte: drive status. */
+@@ -1529,6 +1532,9 @@
+         if (off > cd->part_sectors[p]) off = cd->part_sectors[p];
+         if (off + cnt > cd->part_sectors[p]) cnt = cd->part_sectors[p] - off;
+         bytes = cnt * 2048u;
++        /* Subtitles follow the sectors the game takes, not the ones the drive buffers ahead. */
++        for (uint32_t q = 0; q < cnt; q++)
++            if (cd->part_fad[p][off + q] >= FAD_BASE) sub_sector(cd->part_fad[p][off + q] - FAD_BASE, s->clk);
+ 
+         if (cd->sec_len_get == 2352u) {
+             /* The host asked for RAW sectors -- the BIOS's disc check drains
+@@ -2182,3 +2188,105 @@
+     }
+     LOGRESP();
+ }
++
++/* ------------------------------------------------------------------ subtitles
++ * Timed subtitles for streamed media (movies, voice clips). A track is a run of
++ * disc sectors; reading its first sector starts the track's clock, measured in
++ * emulated master cycles so pauses and slow frames do not desync it. The file is
++ * UTF-8 text, '#' comments:
++ *   @ <lba> <sectors> <M|V> <name>      M = streamed movie (ends when reads stop)
++ *   <start_ms> <end_ms> <text>          '|' in text = line break
++ * Loaded from SATURN_SUBTITLES, else subtitles.txt next to the disc image. */
++typedef struct { uint32_t lba, end; char kind; unsigned first, count; uint32_t last_ms; } sub_track;
++typedef struct { uint32_t start_ms, end_ms; char *text; } sub_cue;
++static sub_track *g_sub_tracks;
++static sub_cue   *g_sub_cues;
++static unsigned   g_sub_ntracks, g_sub_ncues;
++static int        g_sub_active = -1;
++static uint64_t   g_sub_start, g_sub_last;
++static int        g_sub_enabled = 1;
++
++static int sub_track_cmp(const void *a, const void *b)
++{
++    const sub_track *x = a, *y = b;
++    return x->lba < y->lba ? -1 : x->lba > y->lba;
++}
++
++void cdb_subtitles_load(const char *path)
++{
++    FILE *f = path ? fopen(path, "rb") : NULL;
++    char line[1024];
++    unsigned cap_t = 0, cap_c = 0;
++    if (!f) return;
++    while (fgets(line, sizeof line, f)) {
++        size_t n = strlen(line);
++        while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
++        if (!n || line[0] == '#') continue;
++        if (line[0] == '@') {
++            unsigned lba, cnt; char kind = 'V';
++            if (sscanf(line + 1, "%u %u %c", &lba, &cnt, &kind) < 2) continue;
++            if (g_sub_ntracks == cap_t) {
++                cap_t = cap_t ? cap_t * 2 : 256;
++                g_sub_tracks = realloc(g_sub_tracks, cap_t * sizeof *g_sub_tracks);
++            }
++            g_sub_tracks[g_sub_ntracks++] = (sub_track){lba, lba + (cnt ? cnt : 1), kind, g_sub_ncues, 0, 0};
++        } else if (g_sub_ntracks) {
++            unsigned a, b; int used = 0;
++            if (sscanf(line, "%u %u %n", &a, &b, &used) < 2 || !used) continue;
++            if (g_sub_ncues == cap_c) {
++                cap_c = cap_c ? cap_c * 2 : 1024;
++                g_sub_cues = realloc(g_sub_cues, cap_c * sizeof *g_sub_cues);
++            }
++            char *t = strdup(line + used);
++            for (char *p = t; *p; p++) if (*p == '|') *p = '\n';
++            g_sub_cues[g_sub_ncues++] = (sub_cue){a, b, t};
++            sub_track *tr = &g_sub_tracks[g_sub_ntracks - 1];
++            tr->count++;
++            if (b > tr->last_ms) tr->last_ms = b;
++        }
++    }
++    fclose(f);
++    qsort(g_sub_tracks, g_sub_ntracks, sizeof *g_sub_tracks, sub_track_cmp);
++    printf("subtitles: %u tracks, %u lines from %s\n", g_sub_ntracks, g_sub_ncues, path);
++}
++
++void cdb_subtitles_enable(int on) { g_sub_enabled = on; }
++
++static void sub_sector(uint32_t lba, uint64_t clk)
++{
++    unsigned lo = 0, hi = g_sub_ntracks;
++    while (lo < hi) {                       /* last track starting at or before lba */
++        unsigned mid = (lo + hi) / 2;
++        if (g_sub_tracks[mid].lba <= lba) lo = mid + 1; else hi = mid;
++    }
++    if (!lo) return;
++    int i = (int)lo - 1;
++    const sub_track *t = &g_sub_tracks[i];
++    if (lba >= t->end) return;
++    uint64_t gap = (uint64_t)MASTER_CLOCK_NTSC / 2u;          /* 0.5 s */
++    if (__atomic_load_n(&g_sub_active, __ATOMIC_RELAXED) != i || clk - g_sub_last > gap) {
++        __atomic_store_n(&g_sub_start, clk, __ATOMIC_RELAXED);
++        __atomic_store_n(&g_sub_active, i, __ATOMIC_RELEASE);
++    }
++    if (__atomic_load_n(&g_sub_active, __ATOMIC_RELAXED) == i) __atomic_store_n(&g_sub_last, clk, __ATOMIC_RELAXED);
++}
++
++const char *cdb_subtitle_text(const saturn *s)
++{
++    if (!g_sub_enabled || !g_sub_ntracks) return NULL;
++    int i = __atomic_load_n(&g_sub_active, __ATOMIC_ACQUIRE);
++    if (i < 0) return NULL;
++    const sub_track *t = &g_sub_tracks[i];
++    uint64_t now = __atomic_load_n(&s->clk, __ATOMIC_RELAXED);
++    uint64_t start = __atomic_load_n(&g_sub_start, __ATOMIC_RELAXED);
++    uint64_t last = __atomic_load_n(&g_sub_last, __ATOMIC_RELAXED);
++    if (now < start) return NULL;
++    uint32_t ms = (uint32_t)((now - start) * 1000u / MASTER_CLOCK_NTSC);
++    if (ms > t->last_ms + 500u) return NULL;
++    if (t->kind == 'M' && now - last > (uint64_t)MASTER_CLOCK_NTSC) return NULL;   /* stream stopped: skipped */
++    for (unsigned k = 0; k < t->count; k++) {
++        const sub_cue *c = &g_sub_cues[t->first + k];
++        if (ms >= c->start_ms && ms < c->end_ms) return c->text;
++    }
++    return NULL;
++}
+--- a/runner/src/game_overlay.c	2026-11-28 01:02:53.000000000 -0600
++++ b/runner/src/game_overlay.c	2026-11-28 12:42:30.498084900 -0600
+@@ -336,12 +336,86 @@
+ #undef CHANGED
+ }
+ 
++static const game_overlay_draw_data *finish_draw(game_overlay *o,int width,int height) {
++    nk_buffer_clear(&o->converted);
++    struct nk_buffer vertices,indices;
++    nk_buffer_init_fixed(&vertices,o->vertices,OVERLAY_VERTICES);
++    nk_buffer_init_fixed(&indices,o->indices,OVERLAY_INDICES);
++    static const struct nk_draw_vertex_layout_element layout[]={
++        {NK_VERTEX_POSITION,NK_FORMAT_FLOAT,offsetof(game_overlay_vertex,position)},
++        {NK_VERTEX_TEXCOORD,NK_FORMAT_FLOAT,offsetof(game_overlay_vertex,uv)},
++        {NK_VERTEX_COLOR,NK_FORMAT_R8G8B8A8,offsetof(game_overlay_vertex,color)},
++        {NK_VERTEX_LAYOUT_END}
++    };
++    struct nk_convert_config config;memset(&config,0,sizeof config);
++    config.vertex_layout=layout;config.vertex_size=sizeof(game_overlay_vertex);config.vertex_alignment=NK_ALIGNOF(game_overlay_vertex);
++    config.tex_null=o->null_texture;config.circle_segment_count=22;config.curve_segment_count=22;config.arc_segment_count=22;
++    config.global_alpha=1;config.shape_AA=NK_ANTI_ALIASING_ON;config.line_AA=NK_ANTI_ALIASING_ON;
++    enum nk_convert_result result=nk_convert(&o->context,&o->converted,&vertices,&indices,&config);
++    if(result==NK_CONVERT_SUCCESS) {
++        unsigned count=0,offset=0;const struct nk_draw_command *command;
++        nk_draw_foreach(command,&o->context,&o->converted) {
++            if(!command->elem_count)continue;
++            if(count>=OVERLAY_COMMANDS)break;
++            o->commands[count++]=(game_overlay_draw_command){command->elem_count,offset,command->clip_rect.x,command->clip_rect.y,command->clip_rect.w,command->clip_rect.h};
++            offset+=command->elem_count;
++        }
++        o->draw.vertices=o->vertices;o->draw.indices=o->indices;o->draw.commands=o->commands;
++        o->draw.vertex_bytes=vertices.allocated;o->draw.index_bytes=indices.allocated;o->draw.command_count=count;
++        o->draw.width=width;o->draw.height=height;
++    }
++    nk_clear(&o->context);return &o->draw;
++}
++
++/* Subtitles: centred lines in a translucent box near the bottom of the game image. */
++static void draw_subtitle(game_overlay *o,const char *text,int width,int height) {
++    float px=height/20.f;if(px<16)px=16;
++    struct nk_user_font *font=&o->heading->handle;font->height=px;
++    const char *lines[4];int lens[4],n=0;float widest=0;
++    for(const char *p=text;*p&&n<4;) {
++        const char *e=strchr(p,'\n');int len=e?(int)(e-p):(int)strlen(p);
++        lines[n]=p;lens[n]=len;
++        float w=font->width(font->userdata,px,p,len);if(w>widest)widest=w;
++        n++;if(!e)break;p=e+1;
++    }
++    if(!n)return;
++    float lh=px*1.18f,pad=px*.45f;
++    float box_w=widest+pad*2,box_h=lh*n+pad*.9f;
++    float x=(width-box_w)/2,y=height-box_h-height*.055f;
++    struct nk_style_item old_background=o->context.style.window.fixed_background;
++    struct nk_vec2 old_padding=o->context.style.window.padding;
++    float old_border=o->context.style.window.border;
++    o->context.style.window.fixed_background=nk_style_item_color(nk_rgba(0,0,0,0));
++    o->context.style.window.padding=nk_vec2(0,0);o->context.style.window.border=0;
++    if(nk_begin(&o->context,"Subtitle",nk_rect(0,0,(float)width,(float)height),
++                NK_WINDOW_NO_SCROLLBAR|NK_WINDOW_NO_INPUT|NK_WINDOW_BACKGROUND)) {
++        struct nk_command_buffer *canvas=nk_window_get_canvas(&o->context);
++        nk_fill_rect(canvas,nk_rect(x,y,box_w,box_h),px*.25f,nk_rgba(0,0,0,150));
++        float sh=px/18.f;if(sh<1)sh=1;
++        for(int k=0;k<n;k++) {
++            float w=font->width(font->userdata,px,lines[k],lens[k]);
++            struct nk_rect r=nk_rect((width-w)/2,y+pad*.45f+lh*k+(lh-px)/2,w+2,lh);
++            struct nk_rect r2=r;r2.x+=sh;r2.y+=sh;
++            nk_draw_text(canvas,r2,lines[k],lens[k],font,nk_rgba(0,0,0,0),nk_rgba(0,0,0,230));
++            nk_draw_text(canvas,r,lines[k],lens[k],font,nk_rgba(0,0,0,0),nk_rgb(248,248,240));
++        }
++    }
++    nk_end(&o->context);
++    o->context.style.window.fixed_background=old_background;
++    o->context.style.window.padding=old_padding;o->context.style.window.border=old_border;
++}
++
+ const game_overlay_draw_data *game_overlay_build(game_overlay *o,const game_overlay_view *v,
+     game_overlay_actions *a,int width,int height,float dpi) {
+     if(!o||!v||!a)return NULL;
+     memset(a,0,sizeof *a);a->settings=v->settings;a->resume=o->resume_pending;o->resume_pending=0;
+     memset(&o->draw,0,sizeof o->draw);
+-    if(!o->open){nk_clear(&o->context);return &o->draw;}
++    if(!o->open) {
++        nk_clear(&o->context);
++        if(!v->subtitle||!*v->subtitle)return &o->draw;
++        draw_subtitle(o,v->subtitle,width,height);
++        return finish_draw(o,width,height);
++    }
+     o->width=width;o->height=height;
+     if(dpi<.8f)dpi=.8f;
+     if(dpi>2.5f)dpi=2.5f;
+@@ -473,32 +547,5 @@
+     KEEP_UNAVAILABLE(model_smoothing,GAME_OVERLAY_MODEL_SMOOTHING);KEEP_UNAVAILABLE(interpolation,GAME_OVERLAY_INTERPOLATION);
+     KEEP_UNAVAILABLE(target_hz,GAME_OVERLAY_TARGET_HZ);KEEP_UNAVAILABLE(volume,GAME_OVERLAY_VOLUME);KEEP_UNAVAILABLE(muted,GAME_OVERLAY_MUTED);
+ #undef KEEP_UNAVAILABLE
+-    nk_buffer_clear(&o->converted);
+-    struct nk_buffer vertices,indices;
+-    nk_buffer_init_fixed(&vertices,o->vertices,OVERLAY_VERTICES);
+-    nk_buffer_init_fixed(&indices,o->indices,OVERLAY_INDICES);
+-    static const struct nk_draw_vertex_layout_element layout[]={
+-        {NK_VERTEX_POSITION,NK_FORMAT_FLOAT,offsetof(game_overlay_vertex,position)},
+-        {NK_VERTEX_TEXCOORD,NK_FORMAT_FLOAT,offsetof(game_overlay_vertex,uv)},
+-        {NK_VERTEX_COLOR,NK_FORMAT_R8G8B8A8,offsetof(game_overlay_vertex,color)},
+-        {NK_VERTEX_LAYOUT_END}
+-    };
+-    struct nk_convert_config config;memset(&config,0,sizeof config);
+-    config.vertex_layout=layout;config.vertex_size=sizeof(game_overlay_vertex);config.vertex_alignment=NK_ALIGNOF(game_overlay_vertex);
+-    config.tex_null=o->null_texture;config.circle_segment_count=22;config.curve_segment_count=22;config.arc_segment_count=22;
+-    config.global_alpha=1;config.shape_AA=NK_ANTI_ALIASING_ON;config.line_AA=NK_ANTI_ALIASING_ON;
+-    enum nk_convert_result result=nk_convert(&o->context,&o->converted,&vertices,&indices,&config);
+-    if(result==NK_CONVERT_SUCCESS) {
+-        unsigned count=0,offset=0;const struct nk_draw_command *command;
+-        nk_draw_foreach(command,&o->context,&o->converted) {
+-            if(!command->elem_count)continue;
+-            if(count>=OVERLAY_COMMANDS)break;
+-            o->commands[count++]=(game_overlay_draw_command){command->elem_count,offset,command->clip_rect.x,command->clip_rect.y,command->clip_rect.w,command->clip_rect.h};
+-            offset+=command->elem_count;
+-        }
+-        o->draw.vertices=o->vertices;o->draw.indices=o->indices;o->draw.commands=o->commands;
+-        o->draw.vertex_bytes=vertices.allocated;o->draw.index_bytes=indices.allocated;o->draw.command_count=count;
+-        o->draw.width=width;o->draw.height=height;
+-    }
+-    nk_clear(&o->context);return &o->draw;
++    return finish_draw(o,width,height);
+ }
+--- a/runner/src/window.c	2026-11-28 01:02:54.000000000 -0600
++++ b/runner/src/window.c	2026-11-28 13:34:28.559948200 -0600
+@@ -543,6 +543,20 @@
+ 
+     if (gc_load(&g, argv[1]) != 0) { fprintf(stderr, "error: %s\n", g.err); return 1; }
+     if (disc_open(&d, g.disc) != 0) { fprintf(stderr, "error: %s\n", d.err); return 1; }
++    {
++        /* Subtitles for movies and voice clips: SATURN_SUBTITLES, else subtitles.txt beside the disc. */
++        char subs[1024];
++        const char *sp = getenv("SATURN_SUBTITLES");
++        if (!sp) {
++            snprintf(subs, sizeof subs, "%s", g.disc);
++            char *slash = strrchr(subs, '/'), *bslash = strrchr(subs, '\\');
++            if (bslash && (!slash || bslash > slash)) slash = bslash;
++            if (slash) snprintf(slash + 1, sizeof subs - (size_t)(slash + 1 - subs), "subtitles.txt");
++            else snprintf(subs, sizeof subs, "subtitles.txt");
++            sp = subs;
++        }
++        if (!getenv("SATURN_NOSUBTITLES")) cdb_subtitles_load(sp);
++    }
+     if (ip_read(&d, &ip) != 0) { fprintf(stderr, "error: not a Saturn disc\n"); return 1; }
+     if (iso_read(&d, &fs) != 0) { fprintf(stderr, "error: %s\n", d.err); return 1; }
+ 
+@@ -690,6 +704,25 @@
+             override_path && *override_path ? "" : "settings.ini");
+         if (base) SDL_free(base);
+         saturn_settings_load(&settings, settings_path);
++        {
++            /* "Subtitles=0" in settings.ini turns movie/voice subtitles off (unknown keys survive saves). */
++            FILE *sf = fopen(settings_path, "rb");
++            char line[256];
++            while (sf && fgets(line, sizeof line, sf)) {
++                char *p = line;
++                while (*p == ' ' || *p == '\t') p++;
++                if (!strncmp(p, "Subtitles", 9)) {
++                    p += 9;
++                    while (*p == ' ' || *p == '\t') p++;
++                    if (*p == '=') {
++                        p++;
++                        while (*p == ' ' || *p == '\t') p++;
++                        cdb_subtitles_enable(*p != '0');
++                    }
++                }
++            }
++            if (sf) fclose(sf);
++        }
+         /* An explicit diagnostic override, including 0, wins over persisted
+          * preferences without changing the settings file at startup. */
+         if (getenv("SATURN_PRESENT_HZ")) {
+@@ -973,7 +1006,8 @@
+             }
+         }
+         if (overlay_input) game_overlay_input_end(overlay);
+-        if (overlay_input) {
++        const char *subtitle = (overlay && use_vk) ? cdb_subtitle_text(s) : NULL;
++        if (overlay_input || subtitle) {
+             static const game_overlay_resolution resolutions[] = {
+                 {640,480}, {960,720}, {1280,720}, {1280,960}, {1600,900},
+                 {1920,1080}, {1920,1440}, {2560,1440}, {3840,2160}
+@@ -995,6 +1029,7 @@
+             view.present_fps = (float)(present_hz ? presentation_fps : cur_fps);
+             view.game_title = g.name;
+             view.renderer_name = saturn_vk_device_name(vk);
++            view.subtitle = subtitle;
+             saturn_vk_interpolation_stats(vk, &view.interpolation_matches, &view.interpolation_span);
+             game_overlay_actions actions = {0};
+             const game_overlay_draw_data *draw = game_overlay_build(overlay, &view, &actions, dw, dh, dpi);
+@@ -1004,7 +1039,7 @@
+                 settings_save_retries = 0;
+             }
+             if (actions.resume) game_overlay_set_open(overlay, 0);
+-            saturn_vk_overlay_draw(vk, game_overlay_is_open(overlay) ? draw : NULL);
++            saturn_vk_overlay_draw(vk, (game_overlay_is_open(overlay) || (draw && draw->command_count)) ? draw : NULL);
+             if (actions.diagnostics) diagnostics_toggle(&diagnostics);
+             if (actions.quit) running = 0;
+         } else if (use_vk) saturn_vk_overlay_draw(vk, NULL);

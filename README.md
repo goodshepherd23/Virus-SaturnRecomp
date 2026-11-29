@@ -17,7 +17,10 @@ disc.
 - Already English on the original disc and unchanged: the title screen, command bar, save screens and the
   English chapter names.
 
-Still Japanese: spoken dialogue (the voice acting is not subtitled beyond the original text boxes).
+- **Subtitles for speech that has no text box**: the opening narration and Sarge's voice-over in the Blue
+  Metal flashback are subtitled in English. Almost all other speech already comes with a text box, which is
+  translated. Turn subtitles off with the RecompLauncher setting *Subtitles*, or `Subtitles=0` under
+  `[Video]` in `settings.ini`.
 
 ## What you need
 
@@ -88,6 +91,11 @@ each Japanese line). `kit\patch\apply.py` reads the Japanese script from your di
 two 6-pixel letters into each kanji glyph of the game font, repacks the strings within each scene's memory
 limits, rebuilds the title cards, and writes a new CUE/BIN with valid sector checksums. Everything else comes
 from your disc.
+
+Subtitles come from `kit\patch\subtitles.json`. `apply.py` turns them into `subtitles.txt` beside the English
+disc, listing the disc sectors of each movie or voice clip. A small runtime patch
+(`kit\patches\0009-subtitles.patch`) starts a line's clock when the game reads that file and draws the text at
+the bottom of the screen.
 
 ## Credits and licence
 
