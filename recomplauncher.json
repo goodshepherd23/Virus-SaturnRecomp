@@ -8,31 +8,95 @@
       "id": "disc",
       "label": "Virus (Japan) disc 1, T-14304G: your disc image as a .cue, with its .bin tracks beside it. The English disc is made from it.",
       "role": "disc",
-      "formats": [{"type": "file", "extensions": ["cue"]}]
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "cue"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "disc2",
+      "label": "Virus (Japan) disc 2 (optional, needed to play past disc 1): its .cue, with the .bin tracks beside it.",
+      "role": "disc",
+      "optional": true,
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "cue"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "disc3",
+      "label": "Virus (Japan) disc 3 (optional, needed for the last part of the game): its .cue, with the .bin tracks beside it.",
+      "role": "disc",
+      "optional": true,
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "cue"
+          ]
+        }
+      ]
     },
     {
       "id": "bios",
       "label": "Your Sega Saturn BIOS (512 KB .bin). Japanese v1.01 is the tested one.",
       "role": "game",
-      "formats": [{"type": "file", "extensions": ["bin"]}]
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "bin"
+          ]
+        }
+      ]
     }
   ],
   "prepare": {
-    "program": ["prepare-virus.cmd"],
-    "args": ["-Disc", "{input:disc}", "-Bios", "{input:bios}", "-Install", "{install}", "-Local", "{local}"],
-    "label": "Checking your disc and BIOS, building the runtime and making the English disc (needs internet, about 10 minutes the first time)",
-    "timeout": 3600
+    "program": [
+      "prepare-virus.cmd"
+    ],
+    "args": [
+      "-Disc",
+      "{input:disc}",
+      "-Bios",
+      "{input:bios}",
+      "-Install",
+      "{install}",
+      "-Local",
+      "{local}"
+    ],
+    "label": "Checking your discs and BIOS, building the runtime and making the English discs (needs internet, about 10 minutes the first time)",
+    "timeout": 3600,
+    "env": {
+      "VIRUS_DISC2": "{input:disc2}",
+      "VIRUS_DISC3": "{input:disc3}"
+    }
   },
   "start": {
-    "program": ["Virus.exe"]
+    "program": [
+      "Virus.exe"
+    ]
   },
   "config": [
     {
       "id": "main",
       "format": "ini",
       "file": [
-        {"path": "{install}/settings.ini", "if": "{install}/portable.txt"},
-        {"path": "{local}/Virus-SaturnRecomp/settings.ini"}
+        {
+          "path": "{install}/settings.ini",
+          "if": "{install}/portable.txt"
+        },
+        {
+          "path": "{local}/Virus-SaturnRecomp/settings.ini"
+        }
       ]
     }
   ],
@@ -43,18 +107,38 @@
       "group": "Picture",
       "help": "Borderless fullscreen uses your desktop resolution.",
       "choices": [
-        {"label": "Windowed", "set": {"Video/Fullscreen": "0"}},
-        {"label": "Borderless fullscreen", "set": {"Video/Fullscreen": "1"}}
+        {
+          "label": "Windowed",
+          "set": {
+            "Video/Fullscreen": "0"
+          }
+        },
+        {
+          "label": "Borderless fullscreen",
+          "set": {
+            "Video/Fullscreen": "1"
+          }
+        }
       ],
-      "defaults": {"Video/Fullscreen": "1"}
+      "defaults": {
+        "Video/Fullscreen": "1"
+      }
     },
     {
       "id": "scale",
       "label": "Internal resolution",
       "group": "Picture",
       "help": "Times the Saturn's own resolution. Text and menus stay sharp at any setting; 3x is smooth on a laptop.",
-      "slider": {"key": "Video/InternalScale", "min": 1, "max": 8, "step": 1, "format": "%g"},
-      "defaults": {"Video/InternalScale": "1"}
+      "slider": {
+        "key": "Video/InternalScale",
+        "min": 1,
+        "max": 8,
+        "step": 1,
+        "format": "%g"
+      },
+      "defaults": {
+        "Video/InternalScale": "1"
+      }
     },
     {
       "id": "filter",
@@ -62,10 +146,22 @@
       "group": "Picture",
       "help": "Smooth textures instead of original pixels. Only has an effect above 1x.",
       "choices": [
-        {"label": "Original pixels", "set": {"Video/TextureFilter": "0"}},
-        {"label": "Smooth", "set": {"Video/TextureFilter": "1"}}
+        {
+          "label": "Original pixels",
+          "set": {
+            "Video/TextureFilter": "0"
+          }
+        },
+        {
+          "label": "Smooth",
+          "set": {
+            "Video/TextureFilter": "1"
+          }
+        }
       ],
-      "defaults": {"Video/TextureFilter": "0"}
+      "defaults": {
+        "Video/TextureFilter": "0"
+      }
     },
     {
       "id": "aa",
@@ -73,10 +169,22 @@
       "group": "Picture",
       "help": "FXAA. Only has an effect above 1x.",
       "choices": [
-        {"label": "Off", "set": {"Video/Antialiasing": "0"}},
-        {"label": "FXAA", "set": {"Video/Antialiasing": "1"}}
+        {
+          "label": "Off",
+          "set": {
+            "Video/Antialiasing": "0"
+          }
+        },
+        {
+          "label": "FXAA",
+          "set": {
+            "Video/Antialiasing": "1"
+          }
+        }
       ],
-      "defaults": {"Video/Antialiasing": "0"}
+      "defaults": {
+        "Video/Antialiasing": "0"
+      }
     },
     {
       "id": "subtitles",
@@ -84,27 +192,59 @@
       "group": "Picture",
       "help": "English subtitles for the spoken movies and voice lines that have no text box.",
       "choices": [
-        {"label": "On", "set": {"Video/Subtitles": "1"}},
-        {"label": "Off", "set": {"Video/Subtitles": "0"}}
+        {
+          "label": "On",
+          "set": {
+            "Video/Subtitles": "1"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "Video/Subtitles": "0"
+          }
+        }
       ],
-      "defaults": {"Video/Subtitles": "1"}
+      "defaults": {
+        "Video/Subtitles": "1"
+      }
     },
     {
       "id": "volume",
       "label": "Volume",
       "group": "Audio",
-      "slider": {"key": "Audio/Volume", "min": 0, "max": 100, "step": 5, "format": "%g"},
-      "defaults": {"Audio/Volume": "100"}
+      "slider": {
+        "key": "Audio/Volume",
+        "min": 0,
+        "max": 100,
+        "step": 5,
+        "format": "%g"
+      },
+      "defaults": {
+        "Audio/Volume": "100"
+      }
     },
     {
       "id": "mute",
       "label": "Sound",
       "group": "Audio",
       "choices": [
-        {"label": "On", "set": {"Audio/Muted": "0"}},
-        {"label": "Muted", "set": {"Audio/Muted": "1"}}
+        {
+          "label": "On",
+          "set": {
+            "Audio/Muted": "0"
+          }
+        },
+        {
+          "label": "Muted",
+          "set": {
+            "Audio/Muted": "1"
+          }
+        }
       ],
-      "defaults": {"Audio/Muted": "0"}
+      "defaults": {
+        "Audio/Muted": "0"
+      }
     },
     {
       "id": "buffer",
@@ -113,14 +253,46 @@
       "advanced": true,
       "help": "Frames of sound kept queued. Lower reduces delay; higher helps a slower PC. Applies on the next start.",
       "choices": [
-        {"label": "256", "set": {"Audio/AudioBuffer": "256"}},
-        {"label": "512", "set": {"Audio/AudioBuffer": "512"}},
-        {"label": "1024", "set": {"Audio/AudioBuffer": "1024"}},
-        {"label": "2048", "set": {"Audio/AudioBuffer": "2048"}},
-        {"label": "4096", "set": {"Audio/AudioBuffer": "4096"}},
-        {"label": "8192", "set": {"Audio/AudioBuffer": "8192"}}
+        {
+          "label": "256",
+          "set": {
+            "Audio/AudioBuffer": "256"
+          }
+        },
+        {
+          "label": "512",
+          "set": {
+            "Audio/AudioBuffer": "512"
+          }
+        },
+        {
+          "label": "1024",
+          "set": {
+            "Audio/AudioBuffer": "1024"
+          }
+        },
+        {
+          "label": "2048",
+          "set": {
+            "Audio/AudioBuffer": "2048"
+          }
+        },
+        {
+          "label": "4096",
+          "set": {
+            "Audio/AudioBuffer": "4096"
+          }
+        },
+        {
+          "label": "8192",
+          "set": {
+            "Audio/AudioBuffer": "8192"
+          }
+        }
       ],
-      "defaults": {"Audio/AudioBuffer": "2048"}
+      "defaults": {
+        "Audio/AudioBuffer": "2048"
+      }
     }
   ],
   "saves": [

@@ -2,17 +2,18 @@
 
 Play Hudson's **Virus** (Sega Saturn, 1997) **in English** natively on Windows, on
 [SaturnRecomp](https://github.com/sonsegajp/SaturnRecomp) by sonsegajp, an experimental clean-room Sega Saturn
-runtime. This kit contains a complete English translation of disc 1 and a tool that applies it to your own
-disc.
+runtime. This kit contains a complete English translation of all three discs and a tool that applies it to your
+own discs.
 
 > **You need your own game and BIOS.** This kit contains no Sega BIOS, no game data and no SaturnRecomp code.
 > It ships only the English text, an original 6x12 font and the new title-card lettering. On first launch it
-> builds SaturnRecomp from the author's public source and makes the English disc from your disc.
+> builds SaturnRecomp from the author's public source and makes the English discs from your discs.
 
 ## What's translated
 
-- **All of disc 1's text**: about 27,000 lines of dialogue, Sarge's thoughts, hotspot names, items and item
-  descriptions, the STAND glossary, shops, menus, system messages and the mini-game programs.
+- **All of the game's text**: about 27,000 lines of dialogue, Sarge's thoughts, hotspot names, items and item
+  descriptions, the STAND glossary, shops, menus, system messages and the mini-game programs. Discs 2 and 3
+  carry the same script files as disc 1, so the same translation covers the whole game.
 - **Chapter title cards**: 感染 is replaced with "Infection" in the card style (Infection #01 to #06).
 - Already English on the original disc and unchanged: the title screen, command bar, save screens and the
   English chapter names.
@@ -25,17 +26,19 @@ disc.
 ## What you need
 
 - Windows 10 or 11, 64-bit, with a Vulkan-capable GPU.
-- **Virus (Japan), disc 1, product T-14304G V1.001**, as a Redump-style **CUE/BIN** (track 1 MODE1/2352 plus
-  the audio track), dumped from your own disc. The patcher checks every file it changes, so a modified or
-  different version is refused.
+- **Virus (Japan), product T-14304G V1.001**, discs 1, 2 and 3, each as a Redump-style **CUE/BIN** (track 1
+  MODE1/2352 plus the audio tracks), dumped from your own discs. Disc 1 is enough to start; discs 2 and 3 are
+  needed to play on past disc 1. The patcher checks every file it changes, so a modified or different version
+  is refused.
 - **A Sega Saturn BIOS** dumped from your own console (512 KB). Japanese v1.01 is the one tested; the JP v1.003
   BIOS does not boot in this runtime.
-- About **2 GB** of free space and an internet connection for the first launch.
+- About **3.5 GB** of free space and an internet connection for the first launch.
 
 ## Install
 
 **Quiver Launcher or RecompLauncher:** add Virus (English) from the catalog. RecompLauncher asks for your
-disc 1 `.cue` and BIOS, runs the whole setup for you, and shows the game's settings.
+disc 1 `.cue`, optionally discs 2 and 3, and your BIOS, runs the whole setup for you, and shows the game's
+settings.
 
 **By hand:** extract the release zip anywhere and run `Virus.exe`. On first launch a setup window opens:
 
@@ -44,14 +47,15 @@ disc 1 `.cue` and BIOS, runs the whole setup for you, and shows the game's setti
    by checksum.
 3. It downloads SaturnRecomp at a fixed commit (`26c9715`), applies the runtime fixes from the Baroque kit and
    builds the runtime (5 to 10 minutes).
-4. It makes the English disc from your disc (about a minute) in `english\` in the data folder.
+4. It makes the English discs from your discs (about a minute each) in `english\` in the data folder. Discs 2
+   and 3 are found automatically when they sit beside disc 1 under Redump names (`...(Disc 2)\...(Disc 2).cue`).
 5. The game starts. Later launches start straight away.
 
 | Command | What it does |
 | --- | --- |
 | `Virus.exe` | play (sets up first if needed) |
 | `Virus.exe --setup` | choose another disc or BIOS |
-| `Virus.exe --repatch` | remake the English disc (after a kit update) |
+| `Virus.exe --repatch` | remake the English discs (after a kit update) |
 | `Virus.exe --rebuild` | rebuild the runtime from source |
 
 Setup skips the disc question when it finds a `.cue` in a `disc` folder next to `Virus.exe` or in the data
@@ -67,8 +71,8 @@ folder.
 | X / Y / Z | R / T / Y | X / Y / LB |
 | L / R | Q / E | LT / RT |
 
-**F1** opens the runtime's settings. **Esc** quits. The game starts fullscreen; turn that off in F1 or with
-`Fullscreen=0` in `settings.ini`.
+**F1** opens the runtime's settings. **F4** changes the disc (1, 2, 3, round). **Esc** quits. The game starts
+fullscreen; turn that off in F1 or with `Fullscreen=0` in `settings.ini`.
 
 ## Where your files live
 
@@ -78,7 +82,9 @@ leaves it alone. Put an empty `portable.txt` next to `Virus.exe` to keep everyth
 
 ## Known limits
 
-- Disc 1 only. Discs 2 and 3 are not translated yet.
+- Changing discs: when the game asks for the next disc, the runtime puts it in by itself ("Disc 2" shows on
+  screen). If it ever doesn't, press **F4**. This hand-over has not been played through yet: there was no save
+  from the end of disc 1 to test it with. Please report how it goes.
 - Some text boxes use their full three lines, and the third line can touch the command bar, as long Japanese
   boxes do.
 - Only the opening of chapter 1 and the save screens have been checked in play so far. Please report any box
@@ -92,10 +98,15 @@ two 6-pixel letters into each kanji glyph of the game font, repacks the strings 
 limits, rebuilds the title cards, and writes a new CUE/BIN with valid sector checksums. Everything else comes
 from your disc.
 
-Subtitles come from `kit\patch\subtitles.json`. `apply.py` turns them into `subtitles.txt` beside the English
-disc, listing the disc sectors of each movie or voice clip. A small runtime patch
-(`kit\patches\0009-subtitles.patch`) starts a line's clock when the game reads that file and draws the text at
-the bottom of the screen.
+Subtitles come from `kit\patch\subtitles.json`. `apply.py` turns them into a subtitle file beside each English
+disc (`subtitles.txt` for disc 1, `Virus (English) (Disc N).subtitles.txt` for the others), listing the disc
+sectors of each movie or voice clip; movies are found by their content, since the discs reuse names. A small runtime patch
+(`kit\patches\0009-subtitles.patch`) starts a line's clock when the game takes that file's sectors and draws
+the text at the bottom of the screen.
+
+Disc changes are `kit\patches\0010-disc-swap.patch`: every disc is opened at start, and a swap opens the tray,
+puts the other disc in and spins it up, as a player swapping discs by hand would. The game's own "Please insert
+disc N" voice clip triggers it.
 
 ## Credits and licence
 

@@ -123,3 +123,21 @@ Translator tools: `export_chunk.py`, `check_batch.py`, `apply_tr.py`, `propagate
   and 213-214, matching the transcripts. `apply.py` writes `subtitles.txt` beside
   the English disc from `kit/patch/subtitles.json` (exported from `script/subtitles.json`).
   `Subtitles=0` under [Video] in settings.ini turns them off (RecompLauncher setting "Subtitles").
+
+## Discs 2 and 3 (2026-11-30)
+- All three discs carry the same script files byte for byte (VIRUS.BIN, 1ST_READ, FONT.DAT, ITEMDATA, DICTIO,
+  TESHMES, S*PROG, SKANS01-06, ADPCM.IDX/DAT): `work/cmp_discs.py`, `work/cmp_patched.py`. Only movies and
+  ABS.TXT differ, so the disc-1 translation covers the game. `apply.py` takes any disc (IP.BIN "CD-n/3") and
+  writes "Virus (English) (Disc N).cue" + "...(Disc N).subtitles.txt"; audio tracks are copied with the source
+  cue's TRACK/INDEX lines (discs 2/3 have 4-5 tracks).
+- Discs 2/3 have no NEW GAME (title menu = LOAD/BACK UP/OPTION). Both list no disc-1 save.
+- Movies: 620 with audio not on disc 1 by content (`work/extract23.py` -> work/av23/dN_NAME.AVI, index.json);
+  names repeat across discs with different content, so subtitles.json "movies" is a list of {name, size,
+  sha1, cues} and apply.py finds them by hash. Transcribed with transcribe_packed (63 have speech).
+- Disc swap (runtime patch 0010): game.toml disc2/disc3, all discs opened at start. Swap = tray OPEN (90
+  fields, status forced in respond(), DCHG|EFLS, buffers emptied) -> new disc + iso -> BUSY (45 fields) ->
+  PAUSE + DCHG; "Disc N" drawn by the subtitle overlay. F4 = next disc. Voice clips 1464/1465/1466 say
+  "please insert disc N" in Japanese: subtitles.json "swaps" makes them S tracks, and the runtime swaps 3 s after
+  the game takes one. SATURN_BOOT_DISC=N boots disc N (testing). F4 mid-game drops to the BIOS CD player, as
+  opening the lid does on hardware. The game's own prompt has NOT been reached in testing (no end-of-disc-1
+  save); the user's backup.bin holds only HU_VIRUS_01, which is not a story save.

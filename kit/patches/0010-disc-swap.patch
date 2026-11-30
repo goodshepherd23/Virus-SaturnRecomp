@@ -1,0 +1,361 @@
+Disc swapping for multi-disc games.
+
+game.toml takes disc2..disc4. Every disc is opened at start; F4 changes to the next one,
+and an "S <n>" track in a disc's subtitles (the game's own "insert disc N" voice clip) asks
+for disc n once the clip has played. A swap opens the tray (status OPEN, HIRQ DCHG, nothing
+playing), puts the other disc in and spins it up (BUSY) before it settles in PAUSE, and shows
+"Disc N" on screen. Each disc has its own subtitles ("<cue name>.subtitles.txt"; disc 1 also
+takes subtitles.txt). SATURN_BOOT_DISC=N powers on with disc N in the drive (testing).
+
+--- a/recompiler/include/game_config.h	2026-11-30 13:07:08.995504800 -0600
++++ b/recompiler/include/game_config.h	2026-11-30 12:06:11.157862200 -0600
+@@ -42,6 +42,8 @@
+     char      prefix[32];         /* output filename prefix               */
+     char      product_no[16];     /* expected IP.BIN product number       */
+     char      disc[512];          /* path to .cue/.bin/.iso               */
++    char      disc_more[3][512];  /* disc2..disc4 of a multi-disc game     */
++    int       ndisc_more;
+     char      bios[512];          /* path to a 512 KB Saturn BIOS ROM.
+                                    * Required for authentic boot: the real IPL
+                                    * builds the interrupt vector table and the
+--- a/recompiler/src/game_config.c	2026-11-30 13:07:09.045056500 -0600
++++ b/recompiler/src/game_config.c	2026-11-30 12:06:11.160865800 -0600
+@@ -141,6 +141,14 @@
+                 char raw[512];
+                 unquote(val, raw, sizeof(raw));
+                 resolve_rel(toml_path, raw, g->disc, sizeof(g->disc));
++            } else if (!strcmp(key, "disc2") || !strcmp(key, "disc3") || !strcmp(key, "disc4")) {
++                char raw[512];
++                int k = key[4] - '2';
++                unquote(val, raw, sizeof(raw));
++                if (raw[0]) {
++                    resolve_rel(toml_path, raw, g->disc_more[k], sizeof(g->disc_more[k]));
++                    if (g->ndisc_more < k + 1) g->ndisc_more = k + 1;
++                }
+             } else if (!strcmp(key, "bios")) {
+                 char raw[512];
+                 unquote(val, raw, sizeof(raw));
+--- a/runner/include/saturn.h	2026-11-30 13:07:09.673574200 -0600
++++ b/runner/include/saturn.h	2026-11-30 12:37:19.304895200 -0600
+@@ -32,6 +32,12 @@
+     void    *disc;            /* disc *   (opaque here so this header stays
+                                * independent of the recompiler's disc.h) */
+     void    *iso;             /* iso_fs * */
++    void    *discs[4], *isos[4];  /* every disc of a multi-disc game (cdb_add_disc) */
++    int      ndiscs, cur_disc;
++    int      swap_req;        /* disc index + 1 asked for by the UI thread, 0 = none */
++    int      swap_stage;      /* 0 idle, 1 tray open, 2 closing (spin-up)  */
++    int      swap_timer, swap_target;
++    uint64_t swap_note_until; /* show "Disc N" on screen until this cycle */
+     uint8_t  status;
+     uint8_t  flag, ctrl, track, index;
+     uint32_t fad;
+@@ -760,6 +766,12 @@
+ void     cdb_execute(saturn *s);
+ /* Timed subtitles for streamed movies and voice clips (see cdblock.c). */
+ void     cdb_subtitles_load(const char *path);
++void     cdb_subtitles_load_disc(int disc, const char *path);
++void     cdb_add_disc(saturn *s, int idx, void *disc_handle, void *iso_handle);
++void     cdb_request_disc(saturn *s, int idx);
++int      cdb_current_disc(const saturn *s);
++void     cdb_set_current_disc(saturn *s, int idx);
++int      cdb_disc_count(const saturn *s);
+ void     cdb_subtitles_enable(int on);
+ const char *cdb_subtitle_text(const saturn *s);
+ uint16_t cdb_read_dtr(saturn *s);
+--- a/runner/src/cdblock.c	2026-11-30 13:07:09.704580500 -0600
++++ b/runner/src/cdblock.c	2026-11-30 12:37:19.297354100 -0600
+@@ -128,6 +128,10 @@
+         printf("[cd<] %04X %04X %04X %04X\n", c1, c2, c3, c4);
+     /* [TEST] Force the PERI bit into every reply's status byte. */
+     if (getenv("SATURN_ALLPERI")) c1 |= 0x2000;
++    /* Disc swap: while the tray is open the drive reports OPEN, while the new
++     * disc spins up BUSY, whatever status a command left in cd->status. */
++    if (s->cd.swap_stage)
++        c1 = (uint16_t)((c1 & 0xF0FFu) | ((uint16_t)(s->cd.swap_stage == 1 ? ST_OPEN : ST_BUSY) << 8));
+     s->cdb_reg[R_CR1] = c1;
+     s->cdb_reg[R_CR2] = c2;
+     s->cdb_reg[R_CR3] = c3;
+@@ -362,10 +366,14 @@
+     hirq_set(s, HIRQ_SCDQ);
+ }
+ 
++static void swap_tick(saturn *s);
++
+ void cdb_tick(saturn *s)
+ {
+     cdblock *cd = &s->cd;
+ 
++    swap_tick(s);
++
+     cdda_tick(s);
+ 
+     if (cd->auth_delay > 0 && --cd->auth_delay == 0) {
+@@ -2197,11 +2205,19 @@
+  *   @ <lba> <sectors> <M|V> <name>      M = streamed movie (ends when reads stop)
+  *   <start_ms> <end_ms> <text>          '|' in text = line break
+  * Loaded from SATURN_SUBTITLES, else subtitles.txt next to the disc image. */
+-typedef struct { uint32_t lba, end; char kind; unsigned first, count; uint32_t last_ms; } sub_track;
++typedef struct { uint32_t lba, end; char kind; unsigned first, count; uint32_t last_ms; int arg; } sub_track;
+ typedef struct { uint32_t start_ms, end_ms; char *text; } sub_cue;
+-static sub_track *g_sub_tracks;
+-static sub_cue   *g_sub_cues;
+-static unsigned   g_sub_ntracks, g_sub_ncues;
++/* One set per disc: sector numbers differ from disc to disc. The set in use
++ * follows the disc in the drive (swap_tick). */
++typedef struct { sub_track *tracks; sub_cue *cues; unsigned ntracks, ncues; } sub_set;
++static sub_set    g_sets[4];
++static int        g_sub_set;
++#define g_sub_tracks  (g_sets[g_sub_set].tracks)
++#define g_sub_cues    (g_sets[g_sub_set].cues)
++#define g_sub_ntracks (g_sets[g_sub_set].ntracks)
++#define g_sub_ncues   (g_sets[g_sub_set].ncues)
++static int        g_swap_ask;        /* disc number (1-based) an S track asked for */
++static uint64_t   g_swap_ask_at;     /* ...once the request clip has played */
+ static int        g_sub_active = -1;
+ static uint64_t   g_sub_start, g_sub_last;
+ static int        g_sub_enabled = 1;
+@@ -2223,13 +2239,13 @@
+         while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
+         if (!n || line[0] == '#') continue;
+         if (line[0] == '@') {
+-            unsigned lba, cnt; char kind = 'V';
+-            if (sscanf(line + 1, "%u %u %c", &lba, &cnt, &kind) < 2) continue;
++            unsigned lba, cnt; char kind = 'V'; int arg = 0;
++            if (sscanf(line + 1, "%u %u %c %d", &lba, &cnt, &kind, &arg) < 2) continue;
+             if (g_sub_ntracks == cap_t) {
+                 cap_t = cap_t ? cap_t * 2 : 256;
+                 g_sub_tracks = realloc(g_sub_tracks, cap_t * sizeof *g_sub_tracks);
+             }
+-            g_sub_tracks[g_sub_ntracks++] = (sub_track){lba, lba + (cnt ? cnt : 1), kind, g_sub_ncues, 0, 0};
++            g_sub_tracks[g_sub_ntracks++] = (sub_track){lba, lba + (cnt ? cnt : 1), kind, g_sub_ncues, 0, 0, arg};
+         } else if (g_sub_ntracks) {
+             unsigned a, b; int used = 0;
+             if (sscanf(line, "%u %u %n", &a, &b, &used) < 2 || !used) continue;
+@@ -2252,6 +2268,16 @@
+ 
+ void cdb_subtitles_enable(int on) { g_sub_enabled = on; }
+ 
++/* Load disc N's subtitles (0-based). Call before the emulation starts. */
++void cdb_subtitles_load_disc(int disc, const char *path)
++{
++    if (disc < 0 || disc > 3) return;
++    int keep = g_sub_set;
++    g_sub_set = disc;
++    cdb_subtitles_load(path);
++    g_sub_set = keep;
++}
++
+ static void sub_sector(uint32_t lba, uint64_t clk)
+ {
+     unsigned lo = 0, hi = g_sub_ntracks;
+@@ -2267,12 +2293,24 @@
+     if (__atomic_load_n(&g_sub_active, __ATOMIC_RELAXED) != i || clk - g_sub_last > gap) {
+         __atomic_store_n(&g_sub_start, clk, __ATOMIC_RELAXED);
+         __atomic_store_n(&g_sub_active, i, __ATOMIC_RELEASE);
++        /* An S track is the game asking for another disc ("insert disc N"):
++         * swap once its clip has had time to play. */
++        if (t->kind == 'S' && t->arg > 0) {
++            g_swap_ask = t->arg;
++            g_swap_ask_at = clk + (uint64_t)MASTER_CLOCK_NTSC * 3u;
++        }
+     }
+     if (__atomic_load_n(&g_sub_active, __ATOMIC_RELAXED) == i) __atomic_store_n(&g_sub_last, clk, __ATOMIC_RELAXED);
+ }
+ 
+ const char *cdb_subtitle_text(const saturn *s)
+ {
++    static const char *note[4] = {"Disc 1", "Disc 2", "Disc 3", "Disc 4"};
++    if (__atomic_load_n(&s->cd.swap_stage, __ATOMIC_RELAXED) ||
++        __atomic_load_n(&s->clk, __ATOMIC_RELAXED) < __atomic_load_n(&s->cd.swap_note_until, __ATOMIC_RELAXED)) {
++        int t = __atomic_load_n(&s->cd.swap_target, __ATOMIC_RELAXED);
++        return note[t & 3];
++    }
+     if (!g_sub_enabled || !g_sub_ntracks) return NULL;
+     int i = __atomic_load_n(&g_sub_active, __ATOMIC_ACQUIRE);
+     if (i < 0) return NULL;
+@@ -2290,3 +2328,86 @@
+     }
+     return NULL;
+ }
++
++/* ------------------------------------------------------------------ disc swap
++ * Multi-disc games: every disc is opened at start (cdb_add_disc). A swap opens
++ * the tray (status OPEN, HIRQ DCHG, nothing playing, buffers emptied), puts the
++ * other disc in, then spins it up (BUSY) and settles in PAUSE with the position
++ * unknown, as a fresh disc reports. The game sees what a player swapping discs
++ * by hand would give it. Requests come from the UI thread (cdb_request_disc,
++ * F4) or from an 'S' subtitle track (the game's own "insert disc N" clip). */
++#define SWAP_OPEN_FIELDS 90     /* ~1.5 s with the tray open */
++#define SWAP_SPIN_FIELDS 45     /* ~0.75 s of spin-up         */
++
++void cdb_add_disc(saturn *s, int idx, void *disc_handle, void *iso_handle)
++{
++    cdblock *cd = &s->cd;
++    if (idx < 0 || idx > 3 || !disc_handle) return;
++    cd->discs[idx] = disc_handle;
++    cd->isos[idx]  = iso_handle;
++    if (cd->ndiscs < idx + 1) cd->ndiscs = idx + 1;
++}
++
++void cdb_request_disc(saturn *s, int idx)
++{
++    __atomic_store_n(&s->cd.swap_req, idx + 1, __ATOMIC_RELEASE);
++}
++
++int cdb_current_disc(const saturn *s) { return s->cd.cur_disc; }
++/* The disc in the drive at power-on (0-based), with its subtitles. */
++void cdb_set_current_disc(saturn *s, int idx) { s->cd.cur_disc = idx; g_sub_set = idx; }
++int cdb_disc_count(const saturn *s)   { return s->cd.ndiscs; }
++
++static void swap_tick(saturn *s)
++{
++    cdblock *cd = &s->cd;
++    int req = __atomic_exchange_n(&cd->swap_req, 0, __ATOMIC_ACQ_REL);
++
++    if (!req && g_swap_ask && s->clk >= g_swap_ask_at) {
++        req = g_swap_ask;          /* 1-based already */
++        g_swap_ask = 0;
++    }
++    if (req && !cd->swap_stage) {
++        int want = req - 1;
++        if (want != cd->cur_disc && want < cd->ndiscs && cd->discs[want]) {
++            printf("[disc] tray open: disc %d -> disc %d\n", cd->cur_disc + 1, want + 1); fflush(stdout);
++            cd->swap_target = want;
++            cd->swap_stage  = 1;
++            cd->swap_timer  = SWAP_OPEN_FIELDS;
++            cd->playing     = 0;
++            cd->cdda_play   = 0;
++            memset(cd->part_sectors, 0, sizeof(cd->part_sectors));
++            memset(cd->part_bytes, 0, sizeof(cd->part_bytes));
++            cd->status = ST_OPEN;
++            cd->fad    = 0xFFFFFFu;
++            cd->track  = 0xFF;
++            cd->index  = 0xFF;
++            hirq_set(s, HIRQ_DCHG | HIRQ_EFLS);
++        }
++    }
++    if (cd->swap_stage == 1) {
++        cd->playing   = 0;
++        cd->cdda_play = 0;
++        cd->status    = ST_OPEN;
++        if (--cd->swap_timer <= 0) {
++            cd->disc     = cd->discs[cd->swap_target];
++            cd->iso      = cd->isos[cd->swap_target];
++            cd->cur_disc = cd->swap_target;
++            __atomic_store_n(&g_sub_active, -1, __ATOMIC_RELEASE);
++            g_sub_set    = cd->swap_target;
++            cd->status   = ST_BUSY;
++            cd->swap_stage = 2;
++            cd->swap_timer = SWAP_SPIN_FIELDS;
++            printf("[disc] disc %d in, spinning up\n", cd->cur_disc + 1); fflush(stdout);
++        }
++    } else if (cd->swap_stage == 2) {
++        cd->status = ST_BUSY;
++        if (--cd->swap_timer <= 0) {
++            cd->status = ST_PAUSE;
++            cd->swap_stage = 0;
++            cd->swap_note_until = s->clk + (uint64_t)MASTER_CLOCK_NTSC * 2u;
++            hirq_set(s, HIRQ_DCHG);
++            printf("[disc] disc %d ready\n", cd->cur_disc + 1); fflush(stdout);
++        }
++    }
++}
+--- a/runner/src/window.c	2026-11-30 13:07:09.762365000 -0600
++++ b/runner/src/window.c	2026-11-30 12:37:37.167041000 -0600
+@@ -542,20 +542,41 @@
+         if (!strcmp(argv[k], "nobios")) no_bios = 1;
+ 
+     if (gc_load(&g, argv[1]) != 0) { fprintf(stderr, "error: %s\n", g.err); return 1; }
++    int boot_disc = 1;   /* SATURN_BOOT_DISC=N: power on with disc N in the drive */
++    if (getenv("SATURN_BOOT_DISC")) {
++        int n = atoi(getenv("SATURN_BOOT_DISC"));
++        if (n >= 2 && n - 2 < g.ndisc_more && g.disc_more[n - 2][0]) {
++            char t[512];
++            memcpy(t, g.disc, sizeof t);
++            memcpy(g.disc, g.disc_more[n - 2], sizeof t);
++            memcpy(g.disc_more[n - 2], t, sizeof t);
++            boot_disc = n;
++        }
++    }
+     if (disc_open(&d, g.disc) != 0) { fprintf(stderr, "error: %s\n", d.err); return 1; }
+     {
+-        /* Subtitles for movies and voice clips: SATURN_SUBTITLES, else subtitles.txt beside the disc. */
++        /* Subtitles for movies and voice clips: SATURN_SUBTITLES, else "<cue name>.subtitles.txt"
++         * beside the disc, else subtitles.txt there. */
+         char subs[1024];
+         const char *sp = getenv("SATURN_SUBTITLES");
+         if (!sp) {
+             snprintf(subs, sizeof subs, "%s", g.disc);
++            char *dot = strrchr(subs, '.');
++            if (dot) {
++                snprintf(dot, sizeof subs - (size_t)(dot - subs), ".subtitles.txt");
++                FILE *probe = fopen(subs, "rb");
++                if (probe) { fclose(probe); sp = subs; }
++            }
++        }
++        if (!sp) {
++            snprintf(subs, sizeof subs, "%s", g.disc);
+             char *slash = strrchr(subs, '/'), *bslash = strrchr(subs, '\\');
+             if (bslash && (!slash || bslash > slash)) slash = bslash;
+             if (slash) snprintf(slash + 1, sizeof subs - (size_t)(slash + 1 - subs), "subtitles.txt");
+             else snprintf(subs, sizeof subs, "subtitles.txt");
+             sp = subs;
+         }
+-        if (!getenv("SATURN_NOSUBTITLES")) cdb_subtitles_load(sp);
++        if (!getenv("SATURN_NOSUBTITLES")) cdb_subtitles_load_disc(boot_disc - 1, sp);
+     }
+     if (ip_read(&d, &ip) != 0) { fprintf(stderr, "error: not a Saturn disc\n"); return 1; }
+     if (iso_read(&d, &fs) != 0) { fprintf(stderr, "error: %s\n", d.err); return 1; }
+@@ -584,6 +605,39 @@
+                  ? (uint8_t)strtoul(getenv("SATURN_AREA"), NULL, 0)
+                  : saturn_area_from_ip(ip.area);
+     cdb_init(s, &d, &fs);
++    cdb_add_disc(s, boot_disc - 1, &d, &fs);
++    if (boot_disc > 1) cdb_set_current_disc(s, boot_disc - 1);
++    {
++        /* disc2..disc4 of a multi-disc game, and each disc's own subtitles:
++         * "<cue name>.subtitles.txt" beside it (disc 1 also takes subtitles.txt). */
++        static disc   more_d[3];
++        static iso_fs more_fs[3];
++        for (int k = 0; k < g.ndisc_more; k++) {
++            if (!g.disc_more[k][0]) continue;
++            if (disc_open(&more_d[k], g.disc_more[k]) != 0 || iso_read(&more_d[k], &more_fs[k]) != 0) {
++                fprintf(stderr, "warning: disc %d (%s) not opened: %s\n", k + 2, g.disc_more[k], more_d[k].err);
++                continue;
++            }
++            int slot = (k + 2 == boot_disc) ? 0 : k + 1;
++            cdb_add_disc(s, slot, &more_d[k], &more_fs[k]);
++            if (!getenv("SATURN_NOSUBTITLES")) {
++                char sp[1100];
++                snprintf(sp, sizeof sp, "%s", g.disc_more[k]);
++                char *dot = strrchr(sp, '.');
++                if (dot) *dot = 0;
++                strncat(sp, ".subtitles.txt", sizeof sp - strlen(sp) - 1);
++                if (slot == 0) {      /* disc 1 keeps plain subtitles.txt too */
++                    char *sl = strrchr(sp, '/'), *bs = strrchr(sp, 92);
++                    if (bs && (!sl || bs > sl)) sl = bs;
++                    FILE *probe = fopen(sp, "rb");
++                    if (probe) fclose(probe);
++                    else if (sl) snprintf(sl + 1, sizeof sp - (size_t)(sl + 1 - sp), "subtitles.txt");
++                }
++                cdb_subtitles_load_disc(slot, sp);
++            }
++            printf("[disc] disc %d: %s\n", slot + 1, g.disc_more[k]);
++        }
++    }
+     /* Keep the windowed runner's battery-backed SMPC state in the same
+      * per-game location as saturnboot.  The two binaries have separate mains,
+      * so boot.c's persistence setup does not apply here. */
+@@ -993,6 +1047,11 @@
+                         fprintf(stderr,"[geometry] F3 capture armed at field %s: %s\n",start,getenv("SATURN_GEOMETRY_CAPTURE"));
+                     }
+                     break;
++                case SDLK_F4:
++                    /* Change disc: the next one, round. */
++                    if (!e.key.repeat && cdb_disc_count(s) > 1)
++                        cdb_request_disc(s, (cdb_current_disc(s) + 1) % cdb_disc_count(s));
++                    break;
+                 case SDLK_SPACE:  paused = !paused; break;
+                 case SDLK_f:      step_one = 1; break;
+                 case SDLK_F1:

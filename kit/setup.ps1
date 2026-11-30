@@ -13,6 +13,8 @@ param(
     [Parameter(Mandatory = $true)][string]$Root,
     [string]$Data,
     [string]$Disc,
+    [string]$Disc2,
+    [string]$Disc3,
     [string]$Bios,
     [switch]$Rebuild,
     [switch]$Repatch
@@ -74,7 +76,7 @@ if ($Bios) {
 Write-Host "BIOS: $biosDst"
 
 # ---------------------------------------------------------------- disc
-function Test-VirusCue([string]$cue) {
+function Test-VirusCue([string]$cue, [int]$n = 1) {
     $dir = [IO.Path]::GetDirectoryName((Resolve-Path -LiteralPath $cue).Path)
     $files = @(foreach ($line in Get-Content -LiteralPath $cue) {
         if ($line -match '^\s*FILE\s+(?:"([^"]+)"|(\S+))\s+BINARY\s*$') { if ($Matches[1]) { $Matches[1] } else { $Matches[2] } } })
@@ -86,7 +88,7 @@ function Test-VirusCue([string]$cue) {
     $hdr = [Text.Encoding]::ASCII.GetString($buf)
     if (-not $hdr.StartsWith('SEGA SEGASATURN')) { throw 'This is not a Sega Saturn disc image.' }
     if ($hdr.Substring(0x20, 8) -ne 'T-14304G') { throw "This disc is $($hdr.Substring(0x20, 10).Trim()), not Virus (T-14304G)." }
-    if (-not $hdr.Contains('CD-1/3')) { throw 'This is not disc 1 of Virus. This kit translates disc 1.' }
+    if (-not $hdr.Contains("CD-$n/3")) { throw "This is not disc $n of Virus." }
 }
 
 Step 'Your Virus disc 1'
@@ -263,6 +265,52 @@ if (-not $haveEnglish -or $Repatch -or $Disc) {
 } else {
     Step 'The English disc is already made for this version.'
 }
+
+# ---------------------------------------------------------------- discs 2 and 3 (optional)
+# Each is made when its Japanese disc is given (or was given before: the path is remembered in
+# english\discN-source.txt) and the English copy is missing or from an older kit.
+foreach ($n in 2, 3) {
+    $explicit = if ($n -eq 2) { $Disc2 } else { $Disc3 }
+    $given = $explicit
+    $srcFile = "$english\disc$n-source.txt"
+    $cueN = "$english\Virus (English) (Disc $n).cue"
+    $stampN = "$english\.patch-version-disc$n"
+    if (-not $given -and (Test-Path -LiteralPath $srcFile)) {
+        $saved = (Get-Content -LiteralPath $srcFile -Raw).Trim()
+        if (Test-Path -LiteralPath $saved -PathType Leaf) { $given = $saved }
+    }
+    if (-not $given -and $Disc -and $Disc -match 'Disc 1') {
+        # Redump names: "...(Disc 1)\...(Disc 1).cue" sits beside "...(Disc 2)\...(Disc 2).cue"
+        $guess = $Disc -replace 'Disc 1', "Disc $n"
+        if ((Test-Path -LiteralPath $guess -PathType Leaf) -and $(try { Test-VirusCue $guess $n; $true } catch { $false })) {
+            $given = $guess
+            Write-Host "Found disc ${n} beside disc 1: $guess"
+        }
+    }
+    $fresh = (Test-Path -LiteralPath $cueN) -and (Test-Path -LiteralPath $stampN) -and
+             ((Get-Content -LiteralPath $stampN -Raw).Trim() -eq $PatchVersion)
+    if ($given -and ($explicit -or -not $fresh -or $Repatch)) {
+        try { Test-VirusCue $given $n } catch { Fail $_.Exception.Message }
+        Step "Making English disc $n from your disc $n (about a minute; needs ~650 MB free)"
+        Remove-Item -LiteralPath $stampN -ErrorAction SilentlyContinue
+        $env:PYTHONUTF8 = '1'
+        Native { & $python -X utf8 "$kit\patch\apply.py" $given $english 2>&1 | ForEach-Object { "$_" } }
+        if ($LASTEXITCODE -ne 0) { Fail "English disc $n could not be made (details above)." }
+        Set-Content -LiteralPath $stampN -Value $PatchVersion
+        Set-Content -LiteralPath $srcFile -Value $given
+    }
+    if (Test-Path -LiteralPath $cueN) { Write-Host "Disc ${n}: $cueN" }
+}
+# game.toml: the template, plus disc2/disc3 lines for the English discs that exist (F4 or the game swaps them)
+$lines = (Get-Content -LiteralPath "$kit\game\game.toml.in") | ForEach-Object {
+    $_
+    if ($_ -match '^disc\s*=') {
+        foreach ($n in 2, 3) {
+            if (Test-Path -LiteralPath "$english\Virus (English) (Disc $n).cue") { "disc$n      = `"../english/Virus (English) (Disc $n).cue`"" }
+        }
+    }
+}
+Set-Content -LiteralPath "$game\game.toml" -Value $lines
 Write-Host ''
 Write-Host 'Setup complete. Starting Virus...' -ForegroundColor Green
 Stop-Transcript | Out-Null

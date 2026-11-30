@@ -63,10 +63,23 @@ def main():
     nsubs = 0
     if os.path.isfile(subs_src):
         src_subs = json.load(open(subs_src, encoding='utf-8'))
-        kit_subs = {kind: {k: [[c['s'], c['e'], wrap_sub(c['en'])] for c in cues if c.get('en')]
-                           for k, cues in src_subs.get(kind, {}).items()} for kind in ('movies', 'voices')}
-        kit_subs = {kind: {k: v for k, v in d.items() if v} for kind, d in kit_subs.items()}
-        nsubs = sum(len(v) for d in kit_subs.values() for v in d.values())
+        def cues_of(cues):
+            return [[c['s'], c['e'], wrap_sub(c['en'])] for c in cues if c.get('en')]
+        # movies are matched on the disc by content (size + SHA-1): names repeat across discs.
+        # Keys are disc 1 names (work/av/NAME) or dN_NAME for discs 2 and 3 (work/av23/dN_NAME).
+        movies = []
+        for k, cues in sorted(src_subs.get('movies', {}).items()):
+            cs = cues_of(cues)
+            if not cs:
+                continue
+            p = os.path.join(ROOT, 'work', 'av23' if k[:3] in ('d2_', 'd3_') else 'av', k)
+            data = open(p, 'rb').read()
+            movies.append({'name': k[3:] if k[:3] in ('d2_', 'd3_') else k, 'size': len(data),
+                           'sha1': hashlib.sha1(data).hexdigest(), 'cues': cs})
+        voices = {k: cues_of(v) for k, v in src_subs.get('voices', {}).items()}
+        kit_subs = {'movies': movies, 'voices': {k: v for k, v in voices.items() if v},
+                    'swaps': src_subs.get('swaps', {})}
+        nsubs = sum(len(m['cues']) for m in movies) + sum(len(v) for v in kit_subs['voices'].values())
         json.dump(kit_subs, open(os.path.join(OUT, 'subtitles.json'), 'w', encoding='utf-8'), ensure_ascii=True,
                   separators=(',', ':'))
     files = os.path.join(ROOT, 'work', 'files')

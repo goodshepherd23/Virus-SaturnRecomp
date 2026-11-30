@@ -276,7 +276,7 @@ EXTRA_FILES = [('1ST_READ.PRG', 0x06004000, None), ('DICTIO.BIN', 0x00280000, 0x
               [(f'S{n}PROG.BIN', 0x002D0000, MODULE_END) for n in (2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 16, 17, 18, 19, 23, 24)]
 
 
-def main(track1, files, script, out):
+def main(track1, files, script, out, image_name='Virus (English)'):
     names = json.load(open(os.path.join(script, 'names.json'), encoding='utf-8'))
     vb = open(os.path.join(files, 'VIRUS.BIN'), 'rb').read()
     idx = open(os.path.join(files, 'VIRUS.IDX'), 'rb').read()
@@ -373,7 +373,7 @@ def main(track1, files, script, out):
 
     font = build_font(open(os.path.join(files, 'FONT.DAT'), 'rb').read(), ranked)
     os.makedirs(out, exist_ok=True)
-    cdsector.patch_image(track1, os.path.join(out, 'Virus (English) (Track 1).bin'),
+    cdsector.patch_image(track1, os.path.join(out, image_name + ' (Track 1).bin'),
                          {'/FONT.DAT': font, '/VIRUS.IDX': bytes(new_idx), '/VIRUS.BIN': bytes(new_vb),
                           **patched})
 
