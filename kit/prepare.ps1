@@ -23,8 +23,20 @@ if ([IO.Path]::GetExtension($Disc).ToLowerInvariant() -ne '.cue') {
     Fail 'Pick the .cue of Virus disc 1 (CUE/BIN). The English disc is made from its raw tracks, so .chd and .iso cannot be used.'
 }
 
-Progress 0.1 'Building the runtime and making the English disc (this takes a while the first time)'
-& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $Install 'kit\setup.ps1') -Root $Install -Data $Data -Disc $Disc -Bios $Bios
+# Discs 2 and 3 are optional; the launcher passes them as VIRUS_DISC2 / VIRUS_DISC3 when chosen.
+$more = @()
+foreach ($n in 2, 3) {
+    $p = [Environment]::GetEnvironmentVariable("VIRUS_DISC$n")
+    if ($p -and $p -notmatch '\{input:') {
+        if (-not (Test-Path -LiteralPath $p -PathType Leaf) -or [IO.Path]::GetExtension($p).ToLowerInvariant() -ne '.cue') {
+            Fail "Disc $n must be the .cue of Virus disc $n (CUE/BIN)."
+        }
+        $more += @("-Disc$n", $p)
+    }
+}
+
+Progress 0.1 'Building the runtime and making the English discs (this takes a while the first time)'
+& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $Install 'kit\setup.ps1') -Root $Install -Data $Data -Disc $Disc -Bios $Bios @more
 if ($LASTEXITCODE -ne 0) { Fail "Setup failed (exit $LASTEXITCODE). See setup.log in $Data." }
 Progress 1 'Ready'
 exit 0

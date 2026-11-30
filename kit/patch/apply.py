@@ -1,6 +1,10 @@
-"""Make the English Virus disc from the player's own Japanese disc 1 (T-14304G).
+"""Make an English Virus disc from the player's own Japanese disc 1, 2 or 3 (T-14304G).
 
-  python apply.py "<Virus (Japan) (Disc 1).cue>" <output folder>
+  python apply.py "<Virus (Japan) (Disc N).cue>" <output folder>
+
+Disc 1 becomes "Virus (English).cue" (with subtitles.txt); discs 2 and 3 become
+"Virus (English) (Disc N).cue" (with "Virus (English) (Disc N).subtitles.txt"). All three discs hold the same
+script files, so the same English goes into each.
 
 Uses only the Python standard library. Reads the Japanese text, code and art from the player's disc and
 combines them with this kit's English (english.json, cards.json) and its own 6x12 font. Nothing from the
@@ -56,6 +60,20 @@ def iso_files(img):
     return out
 
 
+def disc_number(track1):
+    """1, 2 or 3 from the disc's IP.BIN ("CD-n/3"); fails on anything that is not Virus."""
+    with open(track1, 'rb') as img:
+        head = img.read(16 + 0x60)[16:]
+    if not head.startswith(b'SEGA SEGASATURN'):
+        fail('this is not a Sega Saturn disc image (track 1 must be MODE1/2352 .bin)')
+    if head[0x20:0x28] != b'T-14304G':
+        fail(f'this disc is {head[0x20:0x2A].decode("latin1").strip()}, not Virus (T-14304G)')
+    m = re.search(rb'CD-([123])/3', head)
+    if not m:
+        fail('this disc of Virus does not say which disc it is (CD-n/3)')
+    return int(m.group(1))
+
+
 def extract(track1, dest):
     os.makedirs(dest, exist_ok=True)
     with open(track1, 'rb') as img:
@@ -65,8 +83,6 @@ def extract(track1, dest):
             fail('this is not a Sega Saturn disc image (track 1 must be MODE1/2352 .bin)')
         if head[0x20:0x28] != b'T-14304G':
             fail(f'this disc is {head[0x20:0x2A].decode("latin1").strip()}, not Virus (T-14304G)')
-        if b'CD-1/3' not in head:
-            fail('this is not disc 1 of Virus; this kit translates disc 1')
         listing = iso_files(img)
         for name, (lba, size) in listing.items():
             if name.endswith('.AVI') or name in ('ADPCM.DAT', 'V_TONE.BIN'):
@@ -78,8 +94,11 @@ def extract(track1, dest):
     return listing
 
 
-def write_subtitles(track1, files, dest):
-    """subtitles.txt for the runtime: sector runs of the spoken movies and voice clips, with English lines."""
+def write_subtitles(track1, files, dest, disc=1):
+    """subtitles.txt for the runtime: sector runs of the spoken movies and voice clips, with English lines.
+    Movies are found by content, not name: the three discs reuse names for different movies and carry some
+    movies under other names. Each entry has the movie's size and SHA-1, which pick it out on any disc.
+    "swaps" maps a voice clip to the disc it asks for: an S track, so the runtime changes discs on cue."""
     path = os.path.join(HERE, 'subtitles.json')
     if not os.path.isfile(path):
         return 0
@@ -93,17 +112,34 @@ def write_subtitles(track1, files, dest):
     n = 0
     with open(dest, 'w', encoding='utf-8', newline='\n') as f:
         f.write('# Virus (English) subtitles for SaturnRecomp. Delete this file to turn subtitles off.\n')
-        for name, cues in sorted(subs.get('movies', {}).items()):
-            lba, size = listing[name]
-            f.write('@ %d %d M %s\n' % (lba, (size + 2047) // 2048, name))
-            for a, b, t in cues:
-                f.write('%d %d %s\n' % (a, b, t)); n += 1
+        movies = subs.get('movies', [])
+        sizes = {m['size'] for m in movies}
+        by_sha = {m['sha1']: m for m in movies}
+        with open(track1, 'rb') as img:
+            for name, (lba, size) in sorted(listing.items()):
+                if not name.endswith('.AVI') or size not in sizes:
+                    continue
+                h = hashlib.sha1()
+                for i in range((size + 2047) // 2048):
+                    img.seek((lba + i) * SS + 16)
+                    h.update(img.read(2048) if (i + 1) * 2048 <= size else img.read(2048)[:size - i * 2048])
+                m = by_sha.get(h.hexdigest())
+                if not m:
+                    continue
+                f.write('@ %d %d M %s\n' % (lba, (size + 2047) // 2048, name))
+                for a, b, t in m['cues']:
+                    f.write('%d %d %s\n' % (a, b, t)); n += 1
         for k, cues in sorted(subs.get('voices', {}).items(), key=lambda kv: int(kv[0])):
             k = int(k)
             nxt = offs[k + 1] if k + 1 < len(offs) else total
             f.write('@ %d %d V voice%04d\n' % (base + offs[k], max(1, nxt - offs[k]), k))
             for a, b, t in cues:
                 f.write('%d %d %s\n' % (a, b, t)); n += 1
+        for k, (want, text) in sorted(subs.get('swaps', {}).items(), key=lambda kv: int(kv[0])):
+            k = int(k)
+            nxt = offs[k + 1] if k + 1 < len(offs) else total
+            f.write('@ %d %d S %d swap%04d\n' % (base + offs[k], max(1, nxt - offs[k]), want, k))
+            f.write('0 3500 %s\n' % text)
     return n
 
 
@@ -158,7 +194,9 @@ def main(cue, out):
     for d in (files, script, cards):
         os.makedirs(d, exist_ok=True)
     tracks = read_cue(cue)
-    say('Reading your disc...')
+    disc = disc_number(tracks[0])
+    dname = 'Virus (English)' if disc == 1 else 'Virus (English) (Disc %d)' % disc
+    say(f'Reading your disc {disc}...')
     extract(tracks[0], files)
     expected = json.load(open(os.path.join(HERE, 'source.json')))
     for name, sha in expected.items():
@@ -188,7 +226,7 @@ def main(cue, out):
             e['en'] = en
         json.dump(list(ents.values()), open(p, 'w', encoding='utf-8'), ensure_ascii=False)
     if bad:
-        fail(f'{bad} lines did not match your disc; this kit needs Virus (Japan) disc 1, T-14304G V1.001')
+        fail(f'{bad} lines did not match your disc; this kit needs Virus (Japan), T-14304G V1.001')
     # speaker names: the kit keys them by crc32; recover the Japanese keys from your disc's own script
     hashed = json.load(open(os.path.join(HERE, 'names.json'), encoding='utf-8'))
     names = {}
@@ -205,16 +243,22 @@ def main(cue, out):
     for name, card in json.load(open(os.path.join(HERE, 'cards.json'))).items():
         open(os.path.join(cards, name), 'wb').write(splice_card(open(os.path.join(files, name), 'rb').read(), card))
     say('Writing the English disc (a few minutes)...')
-    build.main(tracks[0], files, script, out)
-    t2 = os.path.join(out, 'Virus (English) (Track 2).bin')
-    if len(tracks) > 1:
-        shutil.copyfile(tracks[1], t2)
-    with open(os.path.join(out, 'Virus (English).cue'), 'w', newline='\r\n') as f:
-        f.write('FILE "Virus (English) (Track 1).bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
-        if len(tracks) > 1:
-            f.write('FILE "Virus (English) (Track 2).bin" BINARY\n  TRACK 02 AUDIO\n'
-                    '    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n')
-    n = write_subtitles(os.path.join(out, 'Virus (English) (Track 1).bin'), files, os.path.join(out, 'subtitles.txt'))
+    build.main(tracks[0], files, script, out, dname)
+    # audio tracks are copied as they are; the cue keeps the source's TRACK/INDEX lines
+    lines, k = [], 0
+    for ln in open(cue, encoding='utf-8', errors='replace').read().splitlines():
+        if re.match(r'\s*FILE\s', ln, re.I):
+            k += 1
+            if k > 1:
+                shutil.copyfile(tracks[k - 1], os.path.join(out, '%s (Track %d).bin' % (dname, k)))
+            ln = 'FILE "%s (Track %d).bin" BINARY' % (dname, k)
+        elif not re.match(r'\s*(TRACK|INDEX|PREGAP|POSTGAP)\s', ln, re.I):
+            continue                    # CATALOG and the like
+        lines.append(ln)
+    with open(os.path.join(out, dname + '.cue'), 'w', newline='\r\n') as f:
+        f.write('\n'.join(lines) + '\n')
+    subs = 'subtitles.txt' if disc == 1 else dname + '.subtitles.txt'
+    n = write_subtitles(os.path.join(out, dname + ' (Track 1).bin'), files, os.path.join(out, subs), disc)
     if n:
         say(f'Subtitles: {n} lines for the spoken movies and voice clips.')
     shutil.rmtree(work, ignore_errors=True)
@@ -223,5 +267,5 @@ def main(cue, out):
 
 if __name__ == '__main__':
     if len(sys.argv) != 3:
-        fail('usage: apply.py <disc 1 .cue> <output folder>')
+        fail('usage: apply.py <disc .cue> <output folder>')
     main(sys.argv[1], sys.argv[2])
