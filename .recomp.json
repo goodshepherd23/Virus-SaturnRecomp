@@ -11,5 +11,5 @@
   "status": "playable",
   "targets": ["Windows"],
   "toolchain": "SaturnRecomp",
-  "approach": "SaturnRecomp runs the original SH-2 code through a fast interpreter on real Saturn firmware; this kit adds a complete English translation of disc 1 (made from your own disc), a launcher and settings."
+  "approach": "SaturnRecomp runs the original SH-2 code through a fast interpreter on real Saturn firmware; this kit adds a complete English translation of all three discs (made from your own discs), English subtitles for speech without text boxes, disc swapping, a launcher and settings."
 }
