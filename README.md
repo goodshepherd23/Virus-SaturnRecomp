@@ -18,10 +18,12 @@ own discs.
 - Already English on the original disc and unchanged: the title screen, command bar, save screens and the
   English chapter names.
 
-- **Subtitles for speech that has no text box**: the opening narration, Sarge's dream when he wakes at the
-  start of chapter 1, and his voice-over in the Blue Metal flashback are subtitled in English. Almost all other speech already comes with a text box, which is
-  translated. Turn subtitles off with the RecompLauncher setting *Subtitles*, or `Subtitles=0` under
-  `[Video]` in `settings.ini`.
+- **Subtitles for the spoken movies**: the game shows no text while its movies play, so every spoken movie on
+  all three discs is subtitled in English: the opening narration, Sarge's dream, the doctor on the comatose squad,
+  the news reports, the virus briefings, the arguments with Colonel Gary, Donna's confession and the ending.
+  The lines follow the game's own script, translated like the rest. Spoken lines outside movies already come with
+  a text box; the few voice clips without one are subtitled too. Battle cries are not subtitled. Turn subtitles
+  off with the RecompLauncher setting *Subtitles*, or `Subtitles=0` under `[Video]` in `settings.ini`.
 
 ## What you need
 

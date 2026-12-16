@@ -163,3 +163,34 @@ Translator tools: `export_chunk.py`, `check_batch.py`, `apply_tr.py`, `propagate
   as a hashtable: an array binds positionally in-process). MSYS2 unpacks to tools\msys64.unpack and is moved
   into place only when complete. Clean setup via
   prepare-virus.cmd passed; not tested against Kaspersky itself.
+
+## v0.1.5 (2026-12-16): subtitles for every spoken movie
+- Player-facing finding: the game never shows text while a movie plays. Each spoken movie's lines are in the
+  script as boxes, but no code ever displays them (S018 was the first case found; the same holds for all of them).
+- How it was proved (tools/sh_calls.py, tools/msg_reach.py): scene code shows a box with `msg(id, a, b)`, the
+  overlay's syscall stub `mov #9,r1; mov #1,r2; trapa #33` (ov01 0x2cecd4). Every call passes a constant id;
+  msg(n) shows entry n+1 of the overlay's message table (the pointer run holding the box pointers; ov01 0x34e60).
+  Checked in game: msg(1456) after S018 shows "Two days ago..." (table entry 1457). A box is "shown" if some msg
+  call reaches it. Tracer details that mattered: keep r8-r14 across calls (SH ABI), and skip literal-pool words
+  (targets of PC-relative loads), or pool data decoded as code clobbers the register holding msg.
+- Of the spoken movies, only the short battle cries, and four whose lines are shown boxes (NEW009A/B, Donna's
+  videophone; S443_1 and S446_1, Gary's garden, `|`/z60 timed boxes), have on-screen text. Everything else matched
+  only unshown boxes.
+- Cues (tools/subs_align.py): find the scene's unshown boxes from strong matches (largest cluster of indexes,
+  gap <= 20), align Whisper segments to them monotonically (boxes run in descending index order over time; a
+  segment may cover up to 3 boxes, each must add 2+ bigrams of its own), one cue per box with its English from
+  kit/patch/english.json (quotes, codes and speaker names dropped, wrapped at 44, long boxes split at sentences),
+  timed with the NOTES rules above. Hand fixes in tools/subs_manual_disc1.json and subs_manual_disc23.json
+  (Whisper garbles, short interjections, skips). tools/subs_merge.py writes kit/patch/subtitles.json (keeps OPA,
+  S018 and S090_1's hand-made voice-over cues). Rebuild: subs_align.py on work/movies.jsonl and
+  work/movies23.jsonl (disc 2/3 movies not on disc 1, transcribed with GPU Whisper, keys "d2/NAME.AVI"), then
+  subs_merge.py. tools/subs_classify.py lists shown/hidden/no-match speech per movie; subs_find_box.py looks up a line.
+- Whisper's no_speech_prob is unreliable here: whole conversations (S025_1's first 28 s, Donna's confession in
+  S496_1 127-222 s, Melody in S453_1) have p 0.6-0.83. subs_align keeps a segment with p >= 0.6 when it matches
+  a box at 0.7+.
+- Result: 76 movies, 506 cues (disc 1: 28 movies, disc 2: 16, disc 3: 38 by content). patch-version 5 so
+  installs remake the English discs and subtitle files. Runtime loads them (39/27/49 tracks). NOT seen in game
+  yet beyond S018: reaching S025_1 (the hologram in Sarge's room) needs the room's move controls (L = Move;
+  the d-pad moves the arrow, edge arrows turn), which the scripted pad did not manage.
+- Not subtitled: battle cries and chants (S01_*, S02_*, X01-X04, H01_AT3, J01_AT3/AT4/BR, D02_AT3), screams
+  (S136_1, S138A-D, S314_1's end), S_UP3 and S344_1 (unclear, no box).
