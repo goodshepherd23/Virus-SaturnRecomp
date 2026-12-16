@@ -18,8 +18,8 @@ own discs.
 - Already English on the original disc and unchanged: the title screen, command bar, save screens and the
   English chapter names.
 
-- **Subtitles for speech that has no text box**: the opening narration and Sarge's voice-over in the Blue
-  Metal flashback are subtitled in English. Almost all other speech already comes with a text box, which is
+- **Subtitles for speech that has no text box**: the opening narration, Sarge's dream when he wakes at the
+  start of chapter 1, and his voice-over in the Blue Metal flashback are subtitled in English. Almost all other speech already comes with a text box, which is
   translated. Turn subtitles off with the RecompLauncher setting *Subtitles*, or `Subtitles=0` under
   `[Video]` in `settings.ini`.
 
@@ -44,7 +44,8 @@ settings.
 
 1. It asks for your Saturn BIOS, then your Virus disc 1 `.cue`, and checks both.
 2. It downloads a portable MSYS2 (GCC and Python, about 1 GB, kept in `tools\` in the data folder), verified
-   by checksum.
+   by checksum. MSYS2 comes as its `.tar.xz` and is unpacked with the official embeddable Python from
+   python.org (signed by the Python Software Foundation, deleted afterwards).
 3. It downloads SaturnRecomp at a fixed commit (`26c9715`), applies the runtime fixes from the Baroque kit and
    builds the runtime (5 to 10 minutes).
 4. It makes the English discs from your discs (about a minute each) in `english\` in the data folder. Discs 2
@@ -60,6 +61,17 @@ settings.
 
 Setup skips the disc question when it finds a `.cue` in a `disc` folder next to `Virus.exe` or in the data
 folder.
+
+## If your antivirus stops setup
+
+Setup downloads build tools and compiles the runtime on your PC, which some antivirus programs' behaviour
+detection mistakes for malware (for example Kaspersky's "PDM:Trojan.Win32.Generic" on `setup.ps1`). Nothing
+in this kit is malicious: every script is plain text you can read, and every download comes from GitHub
+(MSYS2, SaturnRecomp, libchdr) or python.org and is checked against a fixed SHA-256 before use. Since v0.1.4
+setup no longer runs MSYS2's self-extracting `.exe` and no longer starts a hidden PowerShell window, which is
+what such detections react to. If yours still stops it, allow the app folder and
+`%LOCALAPPDATA%\Virus-SaturnRecomp` in the antivirus, run setup again, and please report it (with the
+antivirus name and the detection name) so it can be reported to the vendor as a false positive.
 
 ## Controls
 
@@ -101,8 +113,8 @@ from your disc.
 Subtitles come from `kit\patch\subtitles.json`. `apply.py` turns them into a subtitle file beside each English
 disc (`subtitles.txt` for disc 1, `Virus (English) (Disc N).subtitles.txt` for the others), listing the disc
 sectors of each movie or voice clip; movies are found by their content, since the discs reuse names. A small runtime patch
-(`kit\patches\0009-subtitles.patch`) starts a line's clock when the game takes that file's sectors and draws
-the text at the bottom of the screen.
+(`kit\patches\0009-subtitles.patch`, timing fixed for slow movies by `0011-subtitle-movie-timing.patch`)
+starts a line's clock when the game takes that file's sectors and draws the text at the bottom of the screen.
 
 Disc changes are `kit\patches\0010-disc-swap.patch`: every disc is opened at start, and a swap opens the tray,
 puts the other disc in and spins it up, as a player swapping discs by hand would. The game's own "Please insert
