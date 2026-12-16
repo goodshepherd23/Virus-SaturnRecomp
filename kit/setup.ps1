@@ -31,8 +31,13 @@ $KitVersion   = (Get-Content -LiteralPath "$Root\kit\runtime-version.txt" -Raw).
 $PatchVersion = (Get-Content -LiteralPath "$Root\kit\patch-version.txt" -Raw).Trim()
 $SaturnCommit = '26c9715e5493054b8a205aa31d73d8f125fdd8f5'
 $SaturnZip    = "https://codeload.github.com/sonsegajp/SaturnRecomp/zip/$SaturnCommit"
-$MsysUrl      = 'https://github.com/msys2/msys2-installer/releases/download/2026-09-27/msys2-base-x86_64-20260927.sfx.exe'
-$MsysSha256   = 'ad336cccfda47758b5e15cda993fbba421115cb0b126697daef1ee4dfe37209f'
+# MSYS2 comes as its .tar.xz, unpacked by the official embeddable Python (python.exe is signed by the Python
+# Software Foundation). Setup used to run MSYS2's self-extracting .exe, which is unsigned; some antivirus
+# programs (Kaspersky's behaviour detection) stopped setup when a script started a downloaded unsigned .exe.
+$MsysUrl      = 'https://github.com/msys2/msys2-installer/releases/download/2026-09-27/msys2-base-x86_64-20260927.tar.xz'
+$MsysSha256   = 'ea2f31a0b6ade63914ce441ffb022f0f6aa96982bfefa2326460a26d5fb01322'
+$PyEmbedUrl   = 'https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip'
+$PyEmbedSha256 = '52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964'
 $Packages     = 'mingw-w64-x86_64-gcc mingw-w64-x86_64-SDL2 mingw-w64-x86_64-vulkan-headers mingw-w64-x86_64-vulkan-loader mingw-w64-x86_64-shaderc mingw-w64-x86_64-python patch'
 
 $kit     = "$Root\kit"
@@ -125,13 +130,29 @@ if (-not $runtimeOk -or -not (Test-Path -LiteralPath $python) -or -not (Test-Pat
     (Get-Content -LiteralPath $marker -Raw).Trim() -ne $Packages) {
     Step 'Build tools (portable MSYS2 with GCC and Python, about 1 GB, kept in tools\)'
     if (-not (Test-Path -LiteralPath $bash)) {
-        $sfx = "$tools\msys2-base.sfx.exe"
+        $txz = "$tools\msys2-base.tar.xz"; $pyzip = "$tools\python-embed.zip"; $pyembed = "$tools\python-embed"
         Write-Host 'Downloading MSYS2 2026-09-27...'
-        Invoke-WebRequest $MsysUrl -OutFile $sfx -UseBasicParsing
-        if ((Get-FileHash -LiteralPath $sfx -Algorithm SHA256).Hash -ne $MsysSha256) { Remove-Item -LiteralPath $sfx; Fail 'MSYS2 download failed its checksum.' }
-        Native { & $sfx -y "-o$tools" | Out-Null }
-        Remove-Item -LiteralPath $sfx
-        if (-not (Test-Path -LiteralPath $bash)) { Fail 'MSYS2 did not extract.' }
+        Invoke-WebRequest $MsysUrl -OutFile $txz -UseBasicParsing
+        if ((Get-FileHash -LiteralPath $txz -Algorithm SHA256).Hash -ne $MsysSha256) { Remove-Item -LiteralPath $txz; Fail 'MSYS2 download failed its checksum.' }
+        Write-Host 'Downloading Python (embeddable, from python.org) to unpack it...'
+        Invoke-WebRequest $PyEmbedUrl -OutFile $pyzip -UseBasicParsing
+        if ((Get-FileHash -LiteralPath $pyzip -Algorithm SHA256).Hash -ne $PyEmbedSha256) { Remove-Item -LiteralPath $pyzip; Fail 'The Python download failed its checksum.' }
+        if (Test-Path -LiteralPath $pyembed) { Remove-Item -LiteralPath $pyembed -Recurse -Force }
+        Expand-Archive -LiteralPath $pyzip -DestinationPath $pyembed
+        Write-Host 'Unpacking MSYS2...'
+        # Unpack beside tools\msys64 and move it into place only when complete, so an interrupted unpack
+        # (closed window, full disk) is redone next time instead of passing the bash.exe check half-made.
+        $unpack = "$tools\msys64.unpack"
+        if (Test-Path -LiteralPath $unpack) { Remove-Item -LiteralPath $unpack -Recurse -Force }
+        if (Test-Path -LiteralPath $msys) { Remove-Item -LiteralPath $msys -Recurse -Force }
+        Native { & "$pyembed\python.exe" -I -c 'import sys, tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2], filter=''tar'')' $txz $unpack 2>&1 | ForEach-Object { "$_" } }
+        $unpacked = $LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath "$unpack\msys64\usr\bin\bash.exe")
+        Remove-Item -LiteralPath $txz, $pyzip -Force
+        Remove-Item -LiteralPath $pyembed -Recurse -Force
+        if (-not $unpacked) { Remove-Item -LiteralPath $unpack -Recurse -Force -ErrorAction SilentlyContinue; Fail 'MSYS2 did not unpack (is the disk full?).' }
+        Move-Item -LiteralPath "$unpack\msys64" -Destination $msys
+        Remove-Item -LiteralPath $unpack -Recurse -Force
+        if (-not (Test-Path -LiteralPath $bash)) { Fail 'MSYS2 did not unpack.' }
     }
     Write-Host 'Installing the compiler, libraries and Python (this is the slow part)...'
     Native { & $bash -lc 'true' 2>&1 | Out-Null }

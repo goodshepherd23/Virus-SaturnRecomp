@@ -141,3 +141,25 @@ Translator tools: `export_chunk.py`, `check_batch.py`, `apply_tr.py`, `propagate
   the game takes one. SATURN_BOOT_DISC=N boots disc N (testing). F4 mid-game drops to the BIOS CD player, as
   opening the lid does on hardware. The game's own prompt has NOT been reached in testing (no end-of-disc-1
   save); the user's backup.bin holds only HU_VIRUS_01, which is not a story save.
+
+## v0.1.4 (2026-12-16): S018 subtitles, slow-movie timing, antivirus
+- Player report (v0.1.3): no subtitles on the second movie. That is S018.AVI, Sarge's dream as he wakes at the
+  start of chapter 1 (73 s, voice-over 8-70 s). The same monologue is in the script as thought boxes (ov01
+  0x13664-0x138f8), so subs_match.py scored it as "has a text box", but the game plays S018 INSTEAD of those
+  boxes: checked in game, the first box after the movie is "(Two days ago I left Blue Metal..." (0x135e0).
+  Movie subtitles cannot be trusted to "matches the script" alone; other movies that matched may need the
+  same in-game check. 15 cues added to kit/patch/subtitles.json directly (script/ and work/ from the first
+  pass were not kept; english wording follows the ov01 boxes). Timings from faster-whisper word times.
+- Runtime: the game takes S018's sectors in bursts ~0.8-1.0 s apart (logged with a SATURN_SUBLOG debug
+  build). 0009 restarted a track's clock after a 0.5 s gap, so S018's clock went back to 0 every burst and no
+  line ever showed (OPA streams continuously, so it worked). Patch 0011: restart only on a new track, its first
+  sector taken again, or a 3 s gap; an M track's lines hide once another file's sector is taken after its
+  last one (its clock is kept), or after 2.5 s without reads. S018 checked in game with 0011 (all 15 lines, cleared at the room scene). S090_1 (108 KB/s)
+  should have had the same problem; not reached in play.
+- Antivirus: Kaspersky (PDM:Trojan.Win32.Generic) stopped setup on setup.ps1 and msys2-base sfx.exe. Setup
+  now downloads msys2-base-x86_64-20260927.tar.xz and unpacks it with the embeddable Python 3.14.11 from
+  python.org (PSF-signed, SHA-256 pinned, removed after), prepare-virus.cmd no longer passes -WindowStyle
+  Hidden, and prepare.ps1 runs setup.ps1 in-process instead of a second PowerShell (discs 2/3 are splatted
+  as a hashtable: an array binds positionally in-process). MSYS2 unpacks to tools\msys64.unpack and is moved
+  into place only when complete. Clean setup via
+  prepare-virus.cmd passed; not tested against Kaspersky itself.

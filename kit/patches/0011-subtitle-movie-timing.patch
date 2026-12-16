@@ -1,0 +1,57 @@
+Subtitles for slow movies.
+
+The game takes the sectors of a slow movie (S018 Sarge's dream, S090_1 the Blue Metal
+flashback) in bursts about one second apart. The subtitle clock restarted after any 0.5 s
+pause in reads, so it went back to zero at every burst and those movies' lines never came up.
+A track's clock now restarts only when another track begins, when its first sector is taken
+again, or after 3 s without reads. A movie's lines are hidden once the game takes a sector of
+any other file after the movie's last one (skipped or finished), or after 2.5 s without reads;
+its clock is kept, so a movie that goes on after a stray read keeps its timing.
+
+--- a/runner/src/cdblock.c	2026-12-16 14:50:17.760799500 -0600
++++ b/runner/src/cdblock.c	2026-12-16 15:02:45.730164200 -0600
+@@ -2220,6 +2220,7 @@
+ static uint64_t   g_swap_ask_at;     /* ...once the request clip has played */
+ static int        g_sub_active = -1;
+ static uint64_t   g_sub_start, g_sub_last;
++static uint64_t   g_sub_other;       /* when the game last took a sector of no track */
+ static int        g_sub_enabled = 1;
+ 
+ static int sub_track_cmp(const void *a, const void *b)
+@@ -2285,12 +2286,20 @@
+         unsigned mid = (lo + hi) / 2;
+         if (g_sub_tracks[mid].lba <= lba) lo = mid + 1; else hi = mid;
+     }
+-    if (!lo) return;
++    if (!lo || lba >= g_sub_tracks[lo - 1].end) {
++        /* A sector of some other file: a movie showing lines was skipped or has ended. Its clock is
++         * kept, so a movie that goes on after a stray read keeps its timing. */
++        __atomic_store_n(&g_sub_other, clk, __ATOMIC_RELAXED);
++        return;
++    }
+     int i = (int)lo - 1;
+     const sub_track *t = &g_sub_tracks[i];
+-    if (lba >= t->end) return;
+-    uint64_t gap = (uint64_t)MASTER_CLOCK_NTSC / 2u;          /* 0.5 s */
+-    if (__atomic_load_n(&g_sub_active, __ATOMIC_RELAXED) != i || clk - g_sub_last > gap) {
++    /* The clock (re)starts when a track begins: another track, its first sector taken again, or
++     * after a long pause. Slow movies (S018, S090_1) are taken in bursts about 1 s apart, so the
++     * pause must be longer than that: at 0.5 s every burst restarted the clock and their lines
++     * never came up. */
++    uint64_t gap = (uint64_t)MASTER_CLOCK_NTSC * 3u;          /* 3 s */
++    if (__atomic_load_n(&g_sub_active, __ATOMIC_RELAXED) != i || lba == t->lba || clk - g_sub_last > gap) {
+         __atomic_store_n(&g_sub_start, clk, __ATOMIC_RELAXED);
+         __atomic_store_n(&g_sub_active, i, __ATOMIC_RELEASE);
+         /* An S track is the game asking for another disc ("insert disc N"):
+@@ -2321,7 +2330,10 @@
+     if (now < start) return NULL;
+     uint32_t ms = (uint32_t)((now - start) * 1000u / MASTER_CLOCK_NTSC);
+     if (ms > t->last_ms + 500u) return NULL;
+-    if (t->kind == 'M' && now - last > (uint64_t)MASTER_CLOCK_NTSC) return NULL;   /* stream stopped: skipped */
++    if (t->kind == 'M') {   /* stream stopped, or the game went on to other files: skipped or over */
++        if (now - last > (uint64_t)MASTER_CLOCK_NTSC * 5u / 2u) return NULL;
++        if (__atomic_load_n(&g_sub_other, __ATOMIC_RELAXED) > last) return NULL;
++    }
+     for (unsigned k = 0; k < t->count; k++) {
+         const sub_cue *c = &g_sub_cues[t->first + k];
+         if (ms >= c->start_ms && ms < c->end_ms) return c->text;
