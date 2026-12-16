@@ -1,0 +1,241 @@
+{
+ "d2/H01_AT3.AVI": {
+  "skip": "battle chant"
+ },
+ "d2/J01_AT3.AVI": {
+  "skip": "battle cry"
+ },
+ "d2/J01_AT4.AVI": {
+  "skip": "battle chant"
+ },
+ "d2/J01_BR.AVI": {
+  "skip": "laugh"
+ },
+ "d3/D02_AT3.AVI": {
+  "skip": "battle cry"
+ },
+ "d3/S02_DA3.AVI": {
+  "skip": "battle cry"
+ },
+ "d3/S02_GO.AVI": {
+  "skip": "scream"
+ },
+ "d2/S136_1.AVI": {
+  "skip": "scream"
+ },
+ "d3/S_UP3.AVI": {
+  "skip": "unclear"
+ },
+ "d2/S138A.AVI": {
+  "skip": "scream"
+ },
+ "d2/S138B.AVI": {
+  "skip": "scream"
+ },
+ "d2/S138C.AVI": {
+  "skip": "scream"
+ },
+ "d2/S138D.AVI": {
+  "skip": "scream"
+ },
+ "d3/S138C.AVI": {
+  "skip": "scream"
+ },
+ "d3/S138D.AVI": {
+  "skip": "scream"
+ },
+ "d3/S344_1.AVI": {
+  "skip": "unclear, no box"
+ },
+ "d2/NEW009A.AVI": {
+  "skip": "game shows its boxes"
+ },
+ "d2/NEW009B.AVI": {
+  "skip": "game shows its boxes"
+ },
+ "d3/S443_1.AVI": {
+  "skip": "game shows its timed boxes"
+ },
+ "d3/S446_1.AVI": {
+  "skip": "game shows its boxes"
+ },
+ "d2/J01_AP.AVI": {
+  "add": [
+   [
+    4.2,
+    6.0,
+    "Who's there!"
+   ]
+  ]
+ },
+ "d2/S297_1.AVI": {
+  "add": [
+   [
+    4.1,
+    5.6,
+    "Who's there!"
+   ]
+  ]
+ },
+ "d2/S160.AVI": {
+  "add": [
+   [
+    1.4,
+    5.5,
+    "Good work on the mission.|We'll take it from here."
+   ],
+   [
+    6.1,
+    7.4,
+    "Who the hell are you people?"
+   ],
+   [
+    7.6,
+    10.5,
+    "We are the Net Army."
+   ],
+   [
+    10.5,
+    18.5,
+    "Under Mars Federal Law Article 104,|we demand custody of the infected."
+   ],
+   [
+    56.4,
+    58.8,
+    "It is complete, Colonel Gary."
+   ]
+  ],
+  "retime": {
+   "ov06:1621": [
+    127.3,
+    null
+   ]
+  },
+  "edit": [
+   [
+    31380,
+    45130,
+    46630,
+    null
+   ],
+   [
+    300180,
+    300820,
+    307140,
+    "No, no. Melody, that's not it. Feeling that|way is what being human is all about."
+   ],
+   [
+    300649,
+    null,
+    null,
+    null
+   ]
+  ]
+ },
+ "d2/S183_1.AVI": {
+  "add": [
+   [
+    163.8,
+    165.5,
+    "Right, let's hurry to the colonel!"
+   ]
+  ],
+  "edit": [
+   [
+    4190,
+    15400,
+    16980,
+    null
+   ],
+   [
+    19590,
+    17130,
+    20760,
+    null
+   ]
+  ]
+ },
+ "d3/S453_1.AVI": {
+  "add": [
+   [
+    68.9,
+    74.1,
+    "N-nonsense! Even for a high-rank AI,"
+   ],
+   [
+    96.5,
+    100.3,
+    "Silence! You're just an AI!"
+   ]
+  ],
+  "edit": [
+   [
+    25510,
+    25510,
+    27290,
+    null
+   ]
+  ]
+ },
+ "d3/S455_1.AVI": {
+  "drop": [
+   "ov06:1641",
+   "ov06:1642"
+  ],
+  "add": [
+   [
+    0.0,
+    5.0,
+    "Ha... ah... aaah........."
+   ],
+   [
+    5.0,
+    9.9,
+    "What's wrong!?"
+   ]
+  ]
+ },
+ "d3/S461_1.AVI": {
+  "add": [
+   [
+    15.7,
+    17.4,
+    "My body...!"
+   ]
+  ]
+ },
+ "d3/S469_1.AVI": {
+  "add": [
+   [
+    22.7,
+    30.3,
+    "Fools, all of you...|you understand... nothing...!"
+   ],
+   [
+    30.3,
+    36.1,
+    "I must... lead them...|the foolish masses... I must..."
+   ]
+  ]
+ },
+ "d2/S177_2.AVI": {
+  "edit": [
+   [
+    29220,
+    45900,
+    52760,
+    "You heard it. This is the Master AI's|directive. It's the appropriate measure."
+   ]
+  ]
+ },
+ "d3/S462_1B.AVI": {
+  "edit": [
+   [
+    15950,
+    15950,
+    17890,
+    "Stop, Leon!"
+   ]
+  ]
+ }
+}

@@ -1,0 +1,186 @@
+{
+ "S01_DA3.AVI": {
+  "skip": "battle cry"
+ },
+ "S01_DE1.AVI": {
+  "skip": "battle cry"
+ },
+ "S01_DE2.AVI": {
+  "skip": "sound effect"
+ },
+ "X01.AVI": {
+  "skip": "battle chant"
+ },
+ "X03.AVI": {
+  "skip": "battle chant"
+ },
+ "X04.AVI": {
+  "skip": "battle chant"
+ },
+ "S036_1.AVI": {
+  "add": [
+   [
+    0.0,
+    2.8,
+    "What a warm welcome."
+   ]
+  ]
+ },
+ "S045_1.AVI": {
+  "add": [
+   [
+    7.4,
+    9.6,
+    "...Wait, you're the AI...??"
+   ]
+  ]
+ },
+ "S042_1.AVI": {
+  "add": [
+   [
+    4.3,
+    4.8,
+    "Huh?"
+   ]
+  ]
+ },
+ "S053_2B.AVI": {
+  "add": [
+   [
+    28.6,
+    29.8,
+    "...It's fine."
+   ]
+  ],
+  "edit": [
+   [
+    1200,
+    2660,
+    5810,
+    null
+   ],
+   [
+    null,
+    1010,
+    2510,
+    "Wh-what is this?"
+   ]
+  ]
+ },
+ "S076_1.AVI": {
+  "add": [
+   [
+    4.3,
+    7.0,
+    "Sarge..."
+   ],
+   [
+    9.8,
+    10.4,
+    "Huh?"
+   ],
+   [
+    30.6,
+    32.4,
+    "Sarge..."
+   ]
+  ]
+ },
+ "OBJ20.AVI": {
+  "add": [
+   [
+    23.9,
+    25.7,
+    "Take a look at this."
+   ]
+  ],
+  "edit": [
+   [
+    33797,
+    37340,
+    42640,
+    null
+   ],
+   [
+    29700,
+    29700,
+    37190,
+    null
+   ]
+  ]
+ },
+ "S496_1.AVI": {
+  "add": [
+   [
+    97.3,
+    98.8,
+    "Sarge..."
+   ],
+   [
+    107.6,
+    108.6,
+    "Donna?"
+   ]
+  ]
+ },
+ "S090_1.AVI": {
+  "keep_existing": [
+   39.5,
+   168.5
+  ],
+  "add": [
+   [
+    14.2,
+    15.1,
+    "Hey, Sarge."
+   ],
+   [
+    15.1,
+    16.9,
+    "Hm? What is it?"
+   ],
+   [
+    26.2,
+    27.2,
+    "...Yeah."
+   ],
+   [
+    168.7,
+    169.9,
+    "Oh, by the way, the other day..."
+   ]
+  ]
+ },
+ "S053_2A.AVI": {
+  "edit": [
+   [
+    13520,
+    13520,
+    21750,
+    null
+   ],
+   [
+    22060,
+    21900,
+    23990,
+    "As a result, well... ...It's fine."
+   ],
+   [
+    23280,
+    null,
+    null,
+    null
+   ]
+  ]
+ },
+ "S040_1.AVI": {
+  "edit": [
+   [
+    63610,
+    63610,
+    67420,
+    "I'm sorry. I was just being selfish,|indulging in my own daydream."
+   ]
+  ]
+ }
+}
