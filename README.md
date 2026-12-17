@@ -25,6 +25,15 @@ own discs.
   a text box; the few voice clips without one are subtitled too. Battle cries are not subtitled. Turn subtitles
   off with the RecompLauncher setting *Subtitles*, or `Subtitles=0` under `[Video]` in `settings.ini`.
 
+## Cleaned-up movies
+
+The game's movies are Duck TrueMotion at 320x180, 15 frames a second, in 15-bit colour: blocky steps, colour
+bands and dither. Setup makes a cleaned copy of every movie on your discs (denoised, debanded, upscaled 2x to
+640x360) as high-quality **MPEG-1**, and the runtime shows it in place of the game's own decode, frame for frame,
+scaled smoothly to your screen. Subtitles still draw on top. No detail is invented: the copy is made from the
+same frames, so it is the disc's picture without the codec's artifacts. Switch back with the RecompLauncher
+setting *Movies* (*Original*), or `Movies=0` under `[Video]` in `settings.ini`.
+
 ## What you need
 
 - Windows 10 or 11, 64-bit, with a Vulkan-capable GPU.
@@ -34,7 +43,7 @@ own discs.
   is refused.
 - **A Sega Saturn BIOS** dumped from your own console (512 KB). Japanese v1.01 is the one tested; the JP v1.003
   BIOS does not boot in this runtime.
-- About **3.5 GB** of free space and an internet connection for the first launch.
+- About **5 GB** of free space and an internet connection for the first launch.
 
 ## Install
 
@@ -52,7 +61,9 @@ settings.
    builds the runtime (5 to 10 minutes).
 4. It makes the English discs from your discs (about a minute each) in `english\` in the data folder. Discs 2
    and 3 are found automatically when they sit beside disc 1 under Redump names (`...(Disc 2)\...(Disc 2).cue`).
-5. The game starts. Later launches start straight away.
+5. It adds ffmpeg to the build tools and makes the cleaned-up movies in `movies\` in the data folder (2 to 3
+   minutes per disc, about 850 MB for all three). If this step fails, the game still starts and shows its own movies.
+6. The game starts. Later launches start straight away.
 
 | Command | What it does |
 | --- | --- |
@@ -118,6 +129,14 @@ sectors of each movie or voice clip; movies are found by their content, since th
 (`kit\patches\0009-subtitles.patch`, timing fixed for slow movies by `0011-subtitle-movie-timing.patch`)
 starts a line's clock when the game takes that file's sectors and draws the text at the bottom of the screen.
 
+Cleaned-up movies are `kit\movies.py` (setup) and `kit\patches\0012-cleaned-movies.patch` (runtime). Setup finds
+every movie on the discs by content, and for each writes a tiny fingerprint of every original frame (a 12x8 grid
+of colours) and the cleaned MPEG-1 copy, one picture per frame. The game draws each movie frame as one VDP1 sprite
+of the movie's size; the runtime fingerprints that sprite, finds the movie and frame it is, decodes that picture
+with [pl_mpeg](https://github.com/phoboslab/pl_mpeg) (MIT, downloaded at a fixed commit and checked) and draws it
+over the sprite's place. Because it follows the picture itself, slow or skipped frames stay in step, and a screen
+that matches no movie is left alone.
+
 Disc changes are `kit\patches\0010-disc-swap.patch`: every disc is opened at start, and a swap opens the tray,
 puts the other disc in and spins it up, as a player swapping discs by hand would. The game's own "Please insert
 disc N" voice clip triggers it.
@@ -127,4 +146,6 @@ disc N" voice clip triggers it.
 - Translation, patch tools, 6x12 font and this kit: MIT licensed, see `LICENSE`.
 - [SaturnRecomp](https://github.com/sonsegajp/SaturnRecomp) by sonsegajp, built on your PC from its source.
 - Runtime fixes from the Baroque SaturnRecomp kit.
+- [pl_mpeg](https://github.com/phoboslab/pl_mpeg) by Dominic Szablewski (MIT) decodes the cleaned movies;
+  [FFmpeg](https://ffmpeg.org) (from MSYS2, run at setup only) makes them.
 - Virus (C) 1997 Hudson Soft. This is an unofficial fan translation; it is not affiliated with Hudson or Konami.

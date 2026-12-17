@@ -39,6 +39,11 @@ $MsysSha256   = 'ea2f31a0b6ade63914ce441ffb022f0f6aa96982bfefa2326460a26d5fb0132
 $PyEmbedUrl   = 'https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip'
 $PyEmbedSha256 = '52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964'
 $Packages     = 'mingw-w64-x86_64-gcc mingw-w64-x86_64-SDL2 mingw-w64-x86_64-vulkan-headers mingw-w64-x86_64-vulkan-loader mingw-w64-x86_64-shaderc mingw-w64-x86_64-python patch'
+# pl_mpeg (MIT, one header) decodes the cleaned-up movies inside the runtime.
+$PlMpegCommit = 'c871f2be022ece7ef4f64230b4fb8e1fb9eb6023'
+$PlMpegSha256 = '3a8cb30c83c2a1147719c30fe0c8b93da2987aa43140077c575b39aaa75fc2c9'
+# ffmpeg makes the cleaned-up movies from your disc at setup; it is not part of the runtime.
+$MoviePackages = 'mingw-w64-x86_64-ffmpeg'
 
 $kit     = "$Root\kit"
 $tools   = "$Data\tools"
@@ -219,6 +224,18 @@ if ($runtimeOk) {
     New-Item -ItemType Directory -Force -Path "$src\external" | Out-Null
     Copy-Item -LiteralPath $chdr -Destination "$src\external\libchdr" -Recurse -Force
 
+    Step 'pl_mpeg'
+    $plm = "$tools\pl_mpeg\pl_mpeg.h"
+    if (-not (Test-Path -LiteralPath $plm) -or (Get-FileHash -LiteralPath $plm -Algorithm SHA256).Hash.ToLowerInvariant() -ne $PlMpegSha256) {
+        Write-Host "Downloading pl_mpeg $($PlMpegCommit.Substring(0, 7))..."
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $plm) | Out-Null
+        Invoke-WebRequest "https://raw.githubusercontent.com/phoboslab/pl_mpeg/$PlMpegCommit/pl_mpeg.h" -OutFile "$plm.part" -UseBasicParsing
+        if ((Get-FileHash -LiteralPath "$plm.part" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $PlMpegSha256) { Remove-Item -LiteralPath "$plm.part"; Fail 'pl_mpeg failed its checksum.' }
+        Move-Item -LiteralPath "$plm.part" -Destination $plm -Force
+    }
+    New-Item -ItemType Directory -Force -Path "$src\external\pl_mpeg" | Out-Null
+    Copy-Item -LiteralPath $plm -Destination "$src\external\pl_mpeg\pl_mpeg.h" -Force
+
     Step 'Building the runtime (a few minutes)'
     $env:PATH = "$mingw;$env:PATH"
     $env:SATURN_MINGW_BIN = $mingw
@@ -332,6 +349,48 @@ $lines = (Get-Content -LiteralPath "$kit\game\game.toml.in") | ForEach-Object {
     }
 }
 Set-Content -LiteralPath "$game\game.toml" -Value $lines
+
+# ---------------------------------------------------------------- cleaned-up movies (optional)
+# ffmpeg decodes every movie on the English discs and keeps a cleaned, upscaled MPEG-1 copy in movies\.
+# The runtime shows it in place of the game's own decode (setting "Movies"). Nothing here can stop
+# the game: a movie that is not made is shown as on the disc, and any error only prints a warning.
+function Read-Marker([string]$p) { if (Test-Path -LiteralPath $p) { "$(Get-Content -LiteralPath $p -Raw -Encoding UTF8)".Trim() } else { '' } }
+try {
+    $movies = "$Data\movies"
+    $cues = @("$english\Virus (English).cue") + @(2, 3 | ForEach-Object { "$english\Virus (English) (Disc $_).cue" } | Where-Object { Test-Path -LiteralPath $_ })
+    $movieStamp = ((Get-FileHash -LiteralPath "$kit\movies.py" -Algorithm SHA256).Hash + ' ' + ($cues -join '|'))
+    $movieMarker = "$movies\.made"
+    if ((Read-Marker $movieMarker) -eq $movieStamp) {
+        Step 'The cleaned-up movies are already made.'
+    } else {
+        Step 'Cleaning up the movies (MPEG-1, about 2 to 3 minutes per disc the first time; about 850 MB for all three discs)'
+        $ffmpeg = "$mingw\ffmpeg.exe"
+        $ffMarker = "$tools\.packages-movies"
+        if (-not (Test-Path -LiteralPath $ffmpeg) -or (Read-Marker $ffMarker) -ne $MoviePackages) {
+            Write-Host 'Installing ffmpeg into the build tools...'
+            Native { & $bash -lc "pacman -S --needed --noconfirm $MoviePackages" 2>&1 | Select-Object -Last 3 | ForEach-Object { "$_" } }
+            if (-not (Test-Path -LiteralPath $ffmpeg)) {
+                # The package list from the first install can be too old to download from: update, then retry.
+                Native { & $bash -lc 'pacman -Syu --noconfirm' 2>&1 | Out-Null }
+                Native { & $bash -lc 'pacman -Syu --noconfirm' 2>&1 | Out-Null }
+                Native { & $bash -lc "pacman -S --needed --noconfirm $MoviePackages" 2>&1 | Select-Object -Last 3 | ForEach-Object { "$_" } }
+            }
+            if (Test-Path -LiteralPath $ffmpeg) { Set-Content -LiteralPath $ffMarker -Value $MoviePackages -Encoding UTF8 }
+        }
+        if (Test-Path -LiteralPath $ffmpeg) {
+            $env:PATH = "$mingw;$env:PATH"
+            $movieArgs = @("$kit\movies.py", '--out', $movies, '--ext', 'AVI', '--ffmpeg', $ffmpeg)
+            foreach ($c in $cues) { $movieArgs += @('--disc', $c) }
+            Native { & $python -I -X utf8 @movieArgs 2>&1 | ForEach-Object { "$_" } }
+            if ($LASTEXITCODE -eq 0) { Set-Content -LiteralPath $movieMarker -Value $movieStamp -Encoding UTF8 }
+            else { Write-Host 'Some movies could not be cleaned up; those show as the original. Setup tries again next time.' -ForegroundColor Yellow }
+        } else {
+            Write-Host 'ffmpeg could not be installed; the game shows its own movies. Run setup again to retry.' -ForegroundColor Yellow
+        }
+    }
+} catch {
+    Write-Host "The movies could not be cleaned up ($($_.Exception.Message)); the game shows its own." -ForegroundColor Yellow
+}
 Write-Host ''
 Write-Host 'Setup complete. Starting Virus...' -ForegroundColor Green
 Stop-Transcript | Out-Null

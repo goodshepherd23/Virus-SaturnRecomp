@@ -73,7 +73,7 @@
       "-Local",
       "{local}"
     ],
-    "label": "Checking your discs and BIOS, building the runtime and making the English discs (needs internet, about 10 minutes the first time)",
+    "label": "Checking your discs and BIOS, building the runtime and making the English discs and cleaned-up movies (needs internet, about 20 minutes the first time)",
     "timeout": 3600,
     "env": {
       "VIRUS_DISC2": "{input:disc2}",
@@ -207,6 +207,29 @@
       ],
       "defaults": {
         "Video/Subtitles": "1"
+      }
+    },
+    {
+      "id": "movies",
+      "label": "Movies",
+      "group": "Picture",
+      "help": "Cleaned-up movies: setup makes a smoothed, upscaled MPEG-1 copy of every movie on your discs, shown in place of the game's blocky decode. Original shows the movies as on the disc.",
+      "choices": [
+        {
+          "label": "Cleaned up (MPEG-1)",
+          "set": {
+            "Video/Movies": "1"
+          }
+        },
+        {
+          "label": "Original",
+          "set": {
+            "Video/Movies": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "Video/Movies": "1"
       }
     },
     {
