@@ -137,6 +137,12 @@ with [pl_mpeg](https://github.com/phoboslab/pl_mpeg) (MIT, downloaded at a fixed
 over the sprite's place. Because it follows the picture itself, slow or skipped frames stay in step, and a screen
 that matches no movie is left alone.
 
+The two CPUs of the Saturn spend much of this game waiting for each other. `kit\patches\0014-skip-wait-loops.patch`
+lets the runtime jump over two such wait loops to the end of the current time slice, only when nothing can end the
+wait before then, so the game sees exactly the same machine for far less work. `0013-movie-worker-thread.patch`
+moves finding and decoding the cleaned movie pictures off the game's thread. `kit\pgo` holds the compiler profile
+that goes with these patches; it has to be made again when the CPU code changes.
+
 Disc changes are `kit\patches\0010-disc-swap.patch`: every disc is opened at start, and a swap opens the tray,
 puts the other disc in and spins it up, as a player swapping discs by hand would. The game's own "Please insert
 disc N" voice clip triggers it.
