@@ -1,0 +1,178 @@
+diff --git a/runner/src/sh2_interp.c b/runner/src/sh2_interp.c
+index d2785f4..aa13919 100644
+--- a/runner/src/sh2_interp.c
++++ b/runner/src/sh2_interp.c
+@@ -1821,6 +1821,63 @@ static __attribute__((noinline)) int fast_delay_slot(sh2 *c, uint16_t op, uint32
+     return handled;
+ }
+ 
++/* Two more wait loops, both seen in Virus, where they are most of what the two
++ * CPUs do. Returns the clocks of one iteration, 0 when the code at pc is not
++ * such a loop or its next iteration would leave it.
++ *
++ *   MOV.B @Rm,R0; AND #mask,R0; TST R0,R0; BT/S loop; MOV #imm,Rx
++ *       waits for FTCSR.ICF (or a byte in memory), like the BT form in sh2_run
++ *   MOV.L @Rm,Rn; TST Rn,Rn; BF loop    or BT loop
++ *       waits for an interrupt handler or the other CPU to change a word
++ *
++ * The loop may cross a cache line. The caller has room for a whole iteration in
++ * this slice, so fetching its opcodes here, in order, has exactly the cache
++ * effects of the first iteration; the later ones hit the same lines in
++ * different sets, which changes nothing more. */
++uint64_t sh2_waits_folded;
++static unsigned wait_loop(saturn *s, sh2 *c, uint32_t pc, uint16_t op, unsigned room)
++{
++    unsigned rm = (op >> 4) & 15u, rn = (op >> 8) & 15u;
++    const uint8_t *code, *poll;
++    if ((op & 0xF00Fu) == 0x6002u) {
++        uint16_t tst = (uint16_t)(0x2008u | (rn << 8) | (rn << 4)), br;
++        uint32_t v;
++        if (rn == rm || room < 5u || !(code = fast_read_ptr(c, pc, 6)) ||
++            (uint16_t)((code[2] << 8) | code[3]) != tst) return 0;
++        br = (uint16_t)((code[4] << 8) | code[5]);
++        if ((br != 0x8BFCu && br != 0x89FCu) ||
++            !(poll = fast_read_ptr(c, R[rm] & ~3u, 4))) return 0;
++        v = ((uint32_t)poll[0] << 24) | ((uint32_t)poll[1] << 16) | ((uint32_t)poll[2] << 8) | poll[3];
++        if ((br == 0x8BFCu) != (v != 0)) return 0;
++        /* What the CPU fetches can differ from memory: its cache decides. */
++        if (ifetch(s, c, pc + 2) != tst || ifetch(s, c, pc + 4) != br) return 0;
++        R[rn] = v;
++        if (v) c->sr &= ~SR_T; else c->sr |= SR_T;
++        return 5u;
++    }
++    if ((op & 0xFF0Fu) == 0x6000u) {
++        uint16_t mask_op, slot;
++        unsigned rx;
++        if (!rm || room < 5u || !(code = fast_read_ptr(c, pc, 10)) ||
++            code[2] != 0xC9u || code[4] != 0x20u || code[5] != 0x08u ||
++            code[6] != 0x8Du || code[7] != 0xFBu || (code[8] & 0xF0u) != 0xE0u) return 0;
++        mask_op = (uint16_t)((code[2] << 8) | code[3]);
++        slot = (uint16_t)((code[8] << 8) | code[9]);
++        rx = (slot >> 8) & 15u;
++        if (rx == rm) return 0;
++        poll = fast_read_ptr(c, R[rm], 1);
++        if (!poll && (R[rm] >> 29) == 7u && (R[rm] & 0xFFFFu) == 0xFE11u) poll = &c->onchip[0x11];
++        if (!poll || (*poll & (mask_op & 0xFFu))) return 0;
++        if (ifetch(s, c, pc + 2) != mask_op || ifetch(s, c, pc + 4) != 0x2008u ||
++            ifetch(s, c, pc + 6) != 0x8DFBu || ifetch(s, c, pc + 8) != slot) return 0;
++        R[0] = 0;
++        R[rx] = (uint32_t)(int32_t)(int8_t)(slot & 0xFFu);
++        c->sr |= SR_T;
++        return 5u;
++    }
++    return 0;
++}
++
+ uint64_t sh2_run(sh2 *c, uint64_t n)
+ {
+     saturn *s = c->sys;
+@@ -1870,7 +1927,10 @@ uint64_t sh2_run(sh2 *c, uint64_t n)
+     fastable = !dbg.heavy && !tw.on && !s->hle_active &&
+                !(dbg.pclog_pc | dbg.badr0_pc) && !s->pclast_pc &&
+                !s->regat_pc;
+-    fold_waits = !dbg.rings && cov_armed <= 0 && !op_on &&
++    /* SATURN_NOWAITFOLD runs every wait loop instruction by instruction. */
++    static int nofold = -1;
++    if (nofold < 0) nofold = getenv("SATURN_NOWAITFOLD") != NULL;
++    fold_waits = !nofold && !dbg.rings && cov_armed <= 0 && !op_on &&
+                  !s->dumpat_pc && !s->rrange_hi;
+ 
+     /* MEASURED, do not "optimise" this: hoisting the interrupt gate out of the
+@@ -2045,6 +2105,18 @@ uint64_t sh2_run(sh2 *c, uint64_t n)
+                     }
+                 }
+ 
++                if (fold_waits && (op & 0xF00Du) == 0x6000u) {
++                    unsigned left = (unsigned)(target - c->cycles);
++                    unsigned per = wait_loop(s, c, pc, op, left);
++                    if (per) {
++                        uint64_t repeats = left / per, ops = repeats * ((op & 2u) ? 3u : 5u);
++                        c->cycles += repeats * per;
++                        done += ops; s->fastpath_hits += ops;
++                        sh2_waits_folded++;
++                        continue;
++                    }
++                }
++
+                 /* The fast path never enters sh2_step, so coverage has to be
+                  * stamped here too or a block of all-fast opcodes reads as
+                  * "never run" while executing millions of times. */
+diff --git a/tests/sh2_waitloop.c b/tests/sh2_waitloop.c
+index c6967ce..d30c71b 100644
+--- a/tests/sh2_waitloop.c
++++ b/tests/sh2_waitloop.c
+@@ -36,6 +36,66 @@ static void seed_flag(saturn *s, int cache, uint32_t address)
+     for(unsigned i=0;i<sizeof code/sizeof code[0];i++)bus_w16(s,CODE+i*2,code[i]);
+     if(slave_case){s->slave=s->master;s->slave.is_slave=1;s->slave.sys=s;}
+ }
++/* Any loop, at any place in a cache line, on either CPU. */
++static uint32_t at;
++static void seed_code(saturn *s,int cache,const uint16_t *code,unsigned n,unsigned rm,uint32_t address)
++{
++    seed(s,0,cache);
++    for(unsigned i=0;i<n;i++)bus_w16(s,at+i*2,code[i]);
++    s->master.pc=at;s->master.r[0]=0xABCD1234;s->master.r[1]=0x55AA;s->master.r[rm]=address;
++    if(slave_case){s->slave=s->master;s->slave.is_slave=1;s->slave.sys=s;}
++}
++#define BOTH(x) do{saturn *s=&a;x;s=&b;x;}while(0)
++static int folds(const uint16_t *code,unsigned n,unsigned rm,uint32_t address,uint32_t value)
++{
++    /* The fold retires a slice without an instruction-by-instruction walk: many
++     * iterations per pass. Seen from outside only through the hit counters. */
++    seed_code(&a,1,code,n,rm,address);bus_w32(&a,0x26008000u,value);
++    sh2 *x=slave_case?&a.slave:&a.master;extern uint64_t sh2_waits_folded;
++    uint64_t before=sh2_waits_folded;sh2_run(x,128);return sh2_waits_folded>before;
++}
++static void more_loops(void)
++{
++    static const uint16_t bts[]={0x60A0,0xC980,0x2008,0x8DFB,0xE100,0xE301,0xAFFE,0x0009};
++    static const uint16_t bf[]={0x6122,0x2118,0x8BFC,0xE301,0xAFFE,0x0009};
++    static const uint16_t bt[]={0x6122,0x2118,0x89FC,0xE301,0xAFFE,0x0009};
++    static const uint16_t slot_r10[]={0x60A0,0xC980,0x2008,0x8DFB,0xEA00,0xAFFE,0x0009};
++    static const uint16_t slot_r0[]={0x60A0,0xC980,0x2008,0x8DFB,0xE07F,0xAFFE,0x0009};
++    static const uint16_t slot_add[]={0x60A0,0xC980,0x2008,0x8DFB,0x7101,0xAFFE,0x0009};
++    static const uint16_t same[]={0x6222,0x2228,0x8BFC,0xAFFE,0x0009};
++    for(slave_case=0;slave_case<=1;slave_case++)for(int cache=0;cache<=3;cache++)
++    for(at=CODE&~15u;at<(CODE&~15u)+16u;at+=2){
++        int ccr=cache==3?0x03:cache==2?0x09:cache;   /* 3: no instruction fill, 2: two-way */
++        BOTH(seed_code(s,ccr,bts,8,10,0xFFFFFE11u));
++        for(unsigned n=1;n<=140;n++)compare(n);
++        frt_capture(slave_case?&a.slave:&a.master);frt_capture(slave_case?&b.slave:&b.master);compare(128);
++        /* Other flags being set does not end the wait. */
++        BOTH(seed_code(s,ccr,bts,8,10,0x26008000u));BOTH(bus_w8(s,0x26008000u,0x7F));compare(127);compare(6);
++        BOTH(bus_w8(s,0x26008000u,0x80));compare(128);
++        BOTH(seed_code(s,ccr,bts,8,10,0xFFFFFE12u));compare(129);
++        for(int zero=0;zero<=1;zero++){
++            uint32_t wait=zero?0:0x80000001u;
++            BOTH(seed_code(s,ccr,zero?bt:bf,6,2,0x26008000u));BOTH(bus_w32(s,0x26008000u,wait));
++            for(unsigned n=1;n<=140;n++)compare(n);
++            BOTH(bus_w32(s,0x26008000u,~wait));if(!zero)BOTH(bus_w32(s,0x26008000u,0));compare(128);
++            BOTH(seed_code(s,ccr,zero?bt:bf,6,2,0x25FE00A4u));compare(129);     /* a device, not memory */
++            BOTH(seed_code(s,ccr,zero?bt:bf,6,2,0x26008000u));BOTH(bus_w32(s,0x26008000u,wait));
++            compare(100);BOTH(bus_w16(s,(at|0x20000000u)+2,0x0009));compare(131);  /* code changed under it */
++        }
++        BOTH(seed_code(s,ccr,slot_r10,7,10,0x26008000u));BOTH(s->bios[0]=0x80);compare(50);BOTH(s->bios[0]=0);
++        BOTH(seed_code(s,ccr,slot_r0,7,10,0x26008000u));compare(50);
++        BOTH(seed_code(s,ccr,slot_add,7,10,0x26008000u));compare(129);
++        BOTH(seed_code(s,ccr,same,5,2,0x26008000u));BOTH(bus_w32(s,0x26008000u,0x26008000u));compare(129);
++    }
++    /* The three loops Virus waits in are really folded, and the odd ones really are not. */
++    for(slave_case=0;slave_case<=1;slave_case++)for(at=CODE&~15u;at<(CODE&~15u)+16u;at+=2){
++        if(!folds(bts,8,10,0xFFFFFE11u,0)||!folds(bf,6,2,0x26008000u,1)||!folds(bt,6,2,0x26008000u,0)||
++           folds(bf,6,2,0x26008000u,0)||folds(bt,6,2,0x26008000u,1)||folds(bts,8,10,0xFFFFFE12u,0)||
++           folds(slot_add,7,10,0x26008000u,0)||folds(same,5,2,0x26008000u,0x26008000u)){
++            if(fails++<5)printf("FAIL fold choice at %08X\n",at);
++        }
++    }
++}
+ int main(void){
+  for(int cache=0;cache<=1;cache++)for(int pattern=0;pattern<=1;pattern++){
+     seed(&a,pattern,cache);seed(&b,pattern,cache);
+@@ -72,6 +132,7 @@ int main(void){
+     /* A live FRC counter is explicitly excluded from the FTCSR shortcut. */
+     seed_flag(&a,cache,0xFFFFFE12u);seed_flag(&b,cache,0xFFFFFE12u);compare(129);
+  }
++ more_loops();
+  slave_case=0;
+  printf("%s scheduler-bounded wait loops: %d divergence(s)\n",fails?"FAIL":"PASS",fails);
+  return fails!=0;

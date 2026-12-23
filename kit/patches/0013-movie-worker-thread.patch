@@ -1,0 +1,434 @@
+diff --git a/runner/include/movie_replace.h b/runner/include/movie_replace.h
+index 2f2011d..6d66606 100644
+--- a/runner/include/movie_replace.h
++++ b/runner/include/movie_replace.h
+@@ -27,6 +27,8 @@ typedef struct movie_view {
+ int  movie_replace_load(const char *dir);
+ void movie_replace_set_enabled(int on);
+ int  movie_replace_count(void);
++/* Stops the decoding thread and frees its buffers; the last call. */
++void movie_replace_close(void);
+ /* Largest cleaned frame, for the renderer's upload image. */
+ void movie_replace_max_size(int *w, int *h);
+ /* One real (not interpolated) field: the VDP1 operations drawn this field,
+diff --git a/runner/src/movie_replace.c b/runner/src/movie_replace.c
+index e5532e1..e5f72c1 100644
+--- a/runner/src/movie_replace.c
++++ b/runner/src/movie_replace.c
+@@ -10,11 +10,19 @@
+  * own size in RGB mode. Its texture is the decoded frame, so fingerprinting it
+  * tells which frame of which movie is on screen, whatever the disc timing,
+  * slowdown or skipped frames. Nothing is replaced unless two fields in a row
+- * agree on the movie. */
++ * agree on the movie.
++ *
++ * Threads: the renderer's thread only copies the sprite's texture into a job and
++ * picks up finished pictures; it never waits. A worker does the matching and the
++ * MPEG-1 decode, whose cost comes in spikes that a slow CPU has no room for in a
++ * field (they emptied the sound queue). A sprite is drawn a field or more before
++ * its framebuffer is shown, so its picture is normally ready in time; when it is
++ * not, the newest finished one stays up. */
+ 
+ #include "movie_replace.h"
+ #include "saturn.h"
+ 
++#include <SDL2/SDL.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -34,25 +42,57 @@ static movie *g_movies;
+ static int g_count, g_enabled = 1, g_max_w, g_max_h;
+ static char g_dir[1024];
+ 
+-/* Lock on one movie. */
++/* Lock on one movie (worker). */
+ static int g_lock = -1, g_frame = -1, g_miss;
+ static int g_cand = -1, g_cand_frame = -1;     /* first sighting, waiting for a second */
+ static unsigned g_search_wait;
+ 
+-/* What each VDP1 framebuffer holds: the movie frame drawn into it, if any. */
+-typedef struct { int movie, frame, x0, y0, x1, y1; } fb_slot;
+-static fb_slot g_slot[2] = { { -1, -1, 0, 0, 0, 0 }, { -1, -1, 0, 0, 0, 0 } };
++/* What each VDP1 framebuffer holds: the job made from the movie sprite drawn into it, 0 for none. */
++typedef struct { unsigned seq; int x0, y0, x1, y1; } fb_slot;
++static fb_slot g_slot[2];
+ 
+-/* Decoder for the movie being shown. */
++/* Decoder for the movie being shown (worker). */
+ static plm_t *g_plm;
++static plm_frame_t *g_plm_pic;      /* its last picture, valid until the next decode */
+ static int g_plm_movie = -1, g_plm_frame = -1;
+-static uint8_t *g_rgba;
+-static int g_shown_movie = -1, g_shown_frame = -1;
++
++/* Where a movie frame lives: a VDP1 sprite texture (RGB555, big-endian words)
++ * or a VDP2 bitmap read through its scroll position (RGB555 or RGB888). */
++typedef struct pic_src {
++    const uint8_t *mem;
++    uint32_t mask;          /* memory size - 1 */
++    uint32_t base;
++    int pitch, bw, bh;      /* pitch in dots; bitmap wrap (VDP2), 0 for a sprite */
++    int sx, sy;             /* VDP2 scroll */
++    int rgb888;
++} pic_src;
++
++/* Everything below is guarded by g_mutex, except where noted. */
++#define JOBS     8u         /* waiting for the worker */
++#define RESULTS  16u        /* remembered, by sequence number */
++#define PICTURES 6          /* decoded: one shown, one for each framebuffer, and spares */
++typedef struct { unsigned seq; int w, h, rgb888; uint8_t *tex; } movie_job;
++typedef struct { unsigned seq; int movie, frame, picture; } movie_result;
++typedef struct { int movie, frame; unsigned used; uint8_t *rgba; } movie_picture;
++static SDL_mutex *g_mutex;
++static SDL_cond *g_wake;
++static SDL_Thread *g_thread;
++static int g_quit, g_failed;
++static movie_job g_job[JOBS];       /* the oldest one's contents belong to the worker until it is retired */
++static unsigned g_job_first, g_job_count;
++static movie_result g_result[RESULTS];
++static movie_picture g_picture[PICTURES];
++static int g_held = -1;             /* the picture the renderer has a pointer to */
++
++/* Renderer's thread only. */
++static unsigned g_seq;              /* last job number; 0 is never used */
++static unsigned g_run;              /* first job of the movie on screen */
++static int g_shown_movie = -1, g_shown_frame = -1, g_shown_age;
+ 
+ static void close_decoder(void)
+ {
+     if (g_plm) plm_destroy(g_plm);
+-    g_plm = NULL; g_plm_movie = -1; g_plm_frame = -1;
++    g_plm = NULL; g_plm_pic = NULL; g_plm_movie = -1; g_plm_frame = -1;
+ }
+ 
+ int movie_replace_count(void) { return g_enabled ? g_count : 0; }
+@@ -101,27 +141,10 @@ int movie_replace_load(const char *dir)
+         if (m.mpg_h > g_max_h) g_max_h = m.mpg_h;
+     }
+     fclose(f);
+-    if (g_count) {
+-        g_rgba = malloc((size_t)g_max_w * (size_t)g_max_h * 4u);
+-        if (!g_rgba) g_count = 0;
+-        /* plm_frame_to_rgba writes R, G and B only: the alpha bytes stay opaque from here. */
+-        else memset(g_rgba, 0xFF, (size_t)g_max_w * (size_t)g_max_h * 4u);
+-    }
+     fprintf(stderr, "[movies] %d cleaned movies in %s\n", g_count, dir);
+     return g_count;
+ }
+ 
+-/* Where a movie frame lives: a VDP1 sprite texture (RGB555, big-endian words)
+- * or a VDP2 bitmap read through its scroll position (RGB555 or RGB888). */
+-typedef struct pic_src {
+-    const uint8_t *mem;
+-    uint32_t mask;          /* memory size - 1 */
+-    uint32_t base;
+-    int pitch, bw, bh;      /* pitch in dots; bitmap wrap (VDP2), 0 for a sprite */
+-    int sx, sy;             /* VDP2 scroll */
+-    int rgb888;
+-} pic_src;
+-
+ static void pixel(const pic_src *p, int x, int y, unsigned *r, unsigned *g, unsigned *b)
+ {
+     if (p->bw) { x = (x + p->sx) & (p->bw - 1); y = (y + p->sy) & (p->bh - 1); }
+@@ -264,10 +287,11 @@ static int follow(const uint8_t *fp, int flat, int w, int h, int *movie_out)
+     return -1;
+ }
+ 
+-static int decode_to(int mv, int frame)
++/* Decodes one frame into rgba. Worker only. */
++static int decode_to(int mv, int frame, uint8_t *rgba)
+ {
+     const movie *m = &g_movies[mv];
+-    plm_frame_t *pic = NULL;
++    plm_frame_t *pic;
+     if (g_plm_movie != mv) {
+         char path[1200];
+         close_decoder();
+@@ -280,8 +304,8 @@ static int decode_to(int mv, int frame)
+         plm_set_loop(g_plm, 0);
+         g_plm_movie = mv; g_plm_frame = -1;
+     }
+-    if (frame == g_plm_frame) return 1;
+-    if (frame < g_plm_frame || frame > g_plm_frame + 30) {
++    pic = frame == g_plm_frame ? g_plm_pic : NULL;
++    if (!pic && (frame <= g_plm_frame || frame > g_plm_frame + 30)) {
+         /* Pictures are numbered at 30 per second. Seek to the intra picture at or before the
+          * frame and count from there: pl_mpeg truncates the seek time, so the times of the
+          * pictures after it can be one frame low, and seek_exact would overshoot by one. */
+@@ -294,15 +318,180 @@ static int decode_to(int mv, int frame)
+         if (pic) g_plm_frame = (int)(pic->time * fps + 0.5);
+         if (!pic || g_plm_frame > frame) { plm_rewind(g_plm); g_plm_frame = -1; pic = NULL; }
+     }
++    g_plm_pic = pic;
+     while (g_plm_frame < frame) {
+         pic = plm_decode_video(g_plm);
++        g_plm_pic = pic;
+         if (!pic) return 0;
+         g_plm_frame++;
+     }
+-    if (!pic) return 1;   /* already showing it */
++    if (!pic) return 0;
+     if ((int)pic->width != m->mpg_w || (int)pic->height != m->mpg_h) return 0;
+-    plm_frame_to_rgba(pic, g_rgba, m->mpg_w * 4);
+-    return 2;
++    plm_frame_to_rgba(pic, rgba, m->mpg_w * 4);
++    return 1;
++}
++
++static void run_job(const movie_job *j)
++{
++    pic_src p = { j->tex, UINT32_MAX, 0, j->w, 0, 0, 0, 0, j->rgb888 };
++    uint8_t fp[MOVIE_FP_BYTES];
++    int flat, mv = -1, f, at = -1;
++    fingerprint(&p, j->w, j->h, fp, &flat);
++    f = follow(fp, flat, j->w, j->h, &mv);
++    if (f < 0) mv = -1;
++    if (mv >= 0) {
++        int fresh = 0;
++        SDL_LockMutex(g_mutex);
++        for (int i = 0; i < PICTURES; i++)
++            if (g_picture[i].movie == mv && g_picture[i].frame == f) at = i;
++        if (at < 0) {
++            /* The one needed longest ago, but never the one on screen. */
++            for (int i = 0; i < PICTURES; i++)
++                if (i != g_held && (at < 0 || g_picture[i].used < g_picture[at].used)) at = i;
++            g_picture[at].movie = -1;
++            fresh = 1;
++        }
++        g_picture[at].used = j->seq;
++        SDL_UnlockMutex(g_mutex);
++        if (fresh && !decode_to(mv, f, g_picture[at].rgba)) {
++            /* Once is enough: from now on this movie is the game's own. */
++            fprintf(stderr, "[movies] could not decode %s frame %d; showing the original\n", g_movies[mv].id, f);
++            g_movies[mv].bad = 1;
++            g_lock = -1; g_cand = -1; close_decoder();
++            mv = -1;
++        }
++    }
++    SDL_LockMutex(g_mutex);
++    if (mv >= 0) { g_picture[at].movie = mv; g_picture[at].frame = f; }
++    movie_result *r = &g_result[j->seq % RESULTS];
++    r->seq = j->seq; r->movie = mv; r->frame = f; r->picture = at;
++    SDL_UnlockMutex(g_mutex);
++}
++
++static int SDLCALL worker_main(void *unused)
++{
++    (void)unused;
++    SDL_LockMutex(g_mutex);
++    for (;;) {
++        while (!g_quit && !g_job_count) SDL_CondWait(g_wake, g_mutex);
++        if (g_quit) break;
++        const movie_job *j = &g_job[g_job_first];
++        SDL_UnlockMutex(g_mutex);
++        run_job(j);
++        SDL_LockMutex(g_mutex);
++        g_job_first = (g_job_first + 1u) % JOBS; g_job_count--;
++    }
++    SDL_UnlockMutex(g_mutex);
++    close_decoder();
++    return 0;
++}
++
++void movie_replace_close(void)
++{
++    if (g_thread) {
++        SDL_LockMutex(g_mutex); g_quit = 1; SDL_CondSignal(g_wake); SDL_UnlockMutex(g_mutex);
++        SDL_WaitThread(g_thread, NULL);
++        g_thread = NULL;
++    }
++    for (unsigned i = 0; i < JOBS; i++) { free(g_job[i].tex); g_job[i].tex = NULL; }
++    for (int i = 0; i < PICTURES; i++) { free(g_picture[i].rgba); g_picture[i].rgba = NULL; }
++    if (g_wake) SDL_DestroyCond(g_wake);
++    if (g_mutex) SDL_DestroyMutex(g_mutex);
++    g_wake = NULL; g_mutex = NULL;
++    g_failed = 1;      /* no restart: the renderer is gone */
++}
++
++/* Made with the first movie sprite. If anything is missing, the movies stay the game's own. */
++static int start_worker(void)
++{
++    size_t src = 0, dst = (size_t)g_max_w * (size_t)g_max_h * 4u;
++    if (g_thread) return 1;
++    if (g_failed) return 0;
++    for (int m = 0; m < g_count; m++) {
++        size_t n = (size_t)g_movies[m].src_w * (size_t)g_movies[m].src_h * 4u;
++        if (n > src) src = n;
++    }
++    int ok = (g_mutex = SDL_CreateMutex()) != NULL && (g_wake = SDL_CreateCond()) != NULL;
++    for (unsigned i = 0; i < JOBS; i++) ok = (g_job[i].tex = malloc(src)) != NULL && ok;
++    for (int i = 0; i < PICTURES; i++) {
++        g_picture[i].movie = -1;
++        ok = (g_picture[i].rgba = malloc(dst)) != NULL && ok;
++        /* plm_frame_to_rgba writes R, G and B only: the alpha bytes stay opaque from here. */
++        if (g_picture[i].rgba) memset(g_picture[i].rgba, 0xFF, dst);
++    }
++    if (ok) g_thread = SDL_CreateThread(worker_main, "Movies", NULL);
++    if (!g_thread) {
++        fprintf(stderr, "[movies] no worker thread; showing the original movies\n");
++        movie_replace_close();
++        return 0;
++    }
++    return 1;
++}
++
++/* Copies the w x h picture for the worker. Returns the job's number, 0 without a worker. When the
++ * worker is far behind the picture is not queued, but still gets a number: an earlier result stands
++ * in for it. */
++static unsigned submit(const pic_src *p, int w, int h)
++{
++    movie_job *j = NULL;
++    if (!start_worker()) return 0;
++    if (!++g_seq) ++g_seq;
++    SDL_LockMutex(g_mutex);
++    if (g_job_count < JOBS) j = &g_job[(g_job_first + g_job_count) % JOBS];
++    SDL_UnlockMutex(g_mutex);
++    if (!j) return g_seq;
++    uint32_t bpp = p->rgb888 ? 4u : 2u;
++    uint8_t *to = j->tex;
++    for (int y = 0; y < h; y++) {
++        int sy = p->bw ? (y + p->sy) & (p->bh - 1) : y;
++        for (int x = 0; x < w; ) {
++            int sx = p->bw ? (x + p->sx) & (p->bw - 1) : x;
++            int run = p->bw && p->bw - sx < w - x ? p->bw - sx : w - x;
++            uint32_t a = (p->base + (uint32_t)(sy * p->pitch + sx) * bpp) & p->mask;
++            uint32_t n = (uint32_t)run * bpp, part = p->mask - a + 1u;
++            if (part > n) part = n;
++            memcpy(to, p->mem + a, part);
++            memcpy(to + part, p->mem, n - part);
++            to += n; x += run;
++        }
++    }
++    j->seq = g_seq; j->w = w; j->h = h; j->rgb888 = p->rgb888;
++    SDL_LockMutex(g_mutex); g_job_count++; SDL_CondSignal(g_wake); SDL_UnlockMutex(g_mutex);
++    return g_seq;
++}
++
++/* The picture for job seq, or the newest finished one before it from the same run of movie
++ * fields. Holds it for the renderer. Returns 0 when the game's own picture is to be shown. */
++static int pick(unsigned seq, movie_result *out)
++{
++    int found = 0;
++    SDL_LockMutex(g_mutex);
++    for (unsigned back = 0; back < RESULTS - 1u && back < seq; back++) {
++        unsigned n = seq - back;
++        const movie_result *r = &g_result[n % RESULTS];
++        if (back && n < g_run) break;
++        if (r->seq != n) continue;                  /* not finished, or not queued */
++        if (r->movie < 0) { found = -1; break; }    /* finished: not a movie */
++        if (g_picture[r->picture].movie != r->movie || g_picture[r->picture].frame != r->frame) continue;
++        *out = *r; found = 1;
++        break;
++    }
++    if (found > 0) { g_held = out->picture; g_shown_age = 0; }
++    /* The worker is behind (a seek, a busy PC): the picture on screen stays, for half a second at most. */
++    else if (!found && g_shown_movie >= 0 && g_held >= 0 && ++g_shown_age <= 30) {
++        out->seq = 0; out->movie = g_shown_movie; out->frame = g_shown_frame; out->picture = g_held;
++        found = 1;
++    }
++    if (found <= 0) g_held = -1;
++    SDL_UnlockMutex(g_mutex);
++    return found > 0;
++}
++
++/* No movie on screen this field. */
++static void nothing_shown(void)
++{
++    g_shown_movie = -1; g_run = g_seq + 1u;
++    if (g_thread) { SDL_LockMutex(g_mutex); g_held = -1; SDL_UnlockMutex(g_mutex); }
+ }
+ 
+ /* A movie in an NBG0/NBG1 bitmap, shown 1:1 from the screen's top-left (Baroque). */
+@@ -330,13 +519,9 @@ static int vdp2_movie(const uint16_t *reg, const uint8_t *vram, int disp_w, int
+         p.sx = (int)((int16_t)(reg[(0x70 + n * 0x10) >> 1] << 5) >> 5);
+         p.sy = (int)((int16_t)(reg[(0x74 + n * 0x10) >> 1] << 5) >> 5);
+         p.rgb888 = colours == 4u;
+-        uint8_t fp[MOVIE_FP_BYTES];
+-        int flat, mv = -1, f;
+-        fingerprint(&p, w, h, fp, &flat);
+-        f = follow(fp, flat, w, h, &mv);
+-        if (f < 0) return 0;
+-        slot->movie = mv; slot->frame = f;
+-        /* Where it was fingerprinted: from the screen's top-left. */
++        slot->seq = submit(&p, w, h);
++        if (!slot->seq) return 0;
++        /* Where it was copied from: the screen's top-left. */
+         slot->x0 = 0; slot->y0 = 0; slot->x1 = w; slot->y1 = h;
+         *layer = (unsigned)n;
+         return 1;
+@@ -359,7 +544,7 @@ void movie_replace_field(const saturn_vk_vdp1_op *ops, unsigned count,
+                          movie_view *out)
+ {
+     unsigned touched = 0;
+-    fb_slot found[2] = { { -1, -1, 0, 0, 0, 0 }, { -1, -1, 0, 0, 0, 0 } };
++    fb_slot found[2] = { { 0 } };
+     memset(out, 0, sizeof *out);
+     if (!g_enabled || !g_count) return;
+     for (unsigned i = 0; i < count; i++) {
+@@ -379,40 +564,32 @@ void movie_replace_field(const saturn_vk_vdp1_op *ops, unsigned count,
+         }
+         if (!known_size((int)o->tw, (int)o->th)) continue;
+         {
+-            uint8_t fp[MOVIE_FP_BYTES];
+-            int flat, mv = -1, f;
+             pic_src p = { vdp1_vram, VDP1_VRAM_SZ - 1u, o->chr, (int)o->tw, 0, 0, 0, 0, 0 };
+-            fingerprint(&p, (int)o->tw, (int)o->th, fp, &flat);
+-            f = follow(fp, flat, (int)o->tw, (int)o->th, &mv);
+-            if (f >= 0) {
+-                found[t].movie = mv; found[t].frame = f;
++            unsigned seq = submit(&p, (int)o->tw, (int)o->th);
++            if (seq) {
++                found[t].seq = seq;
+                 found[t].x0 = x0; found[t].y0 = y0; found[t].x1 = x1 + 1; found[t].y1 = y1 + 1;
+             }
+         }
+     }
+     for (unsigned t = 0; t < 2; t++) if (touched & (1u << t)) g_slot[t] = found[t];
+     {
+-        fb_slot bg = { -1, -1, 0, 0, 0, 0 };
++        fb_slot bg = { 0 };
+         const fb_slot *s = &g_slot[display_target & 1u];
+         unsigned layer = 6;
++        movie_result r;
+         /* Either the sprite or the bitmap is followed in one field, not both. */
+-        if (s->movie < 0 && vdp2_movie(vdp2_reg, vdp2_vram, disp_w, disp_h, &bg, &layer)) s = &bg;
+-        if (s->movie < 0 || colour_offset(vdp2_reg, layer)) { g_shown_movie = -1; return; }
+-        int r = decode_to(s->movie, s->frame);
+-        if (!r) {
+-            /* Once is enough: from now on this movie is the game's own. */
+-            fprintf(stderr, "[movies] could not decode %s frame %d; showing the original\n", g_movies[s->movie].id, s->frame);
+-            g_movies[s->movie].bad = 1;
+-            g_slot[0].movie = g_slot[1].movie = -1; g_lock = -1; g_cand = -1; close_decoder(); g_shown_movie = -1; return;
+-        }
++        if (!s->seq && vdp2_movie(vdp2_reg, vdp2_vram, disp_w, disp_h, &bg, &layer)) s = &bg;
++        if (!s->seq || colour_offset(vdp2_reg, layer)) { nothing_shown(); return; }
++        if (!pick(s->seq, &r)) { g_shown_movie = -1; return; }
+         out->active = 1;
+-        out->fresh = r == 2 || g_shown_movie != s->movie || g_shown_frame != s->frame;
+-        out->rgba = g_rgba;
+-        out->w = g_movies[s->movie].mpg_w; out->h = g_movies[s->movie].mpg_h;
++        out->fresh = g_shown_movie != r.movie || g_shown_frame != r.frame;
++        out->rgba = g_picture[r.picture].rgba;     /* held until the next field */
++        out->w = g_movies[r.movie].mpg_w; out->h = g_movies[r.movie].mpg_h;
+         out->x0 = s->x0; out->y0 = s->y0; out->x1 = s->x1; out->y1 = s->y1;
+-        g_shown_movie = s->movie; g_shown_frame = s->frame;
++        g_shown_movie = r.movie; g_shown_frame = r.frame;
+         if (getenv("SATURN_MOVIELOG"))
+-            fprintf(stderr, "[movies] %s frame %d at %d,%d-%d,%d\n", g_movies[s->movie].id,
+-                    s->frame, s->x0, s->y0, s->x1, s->y1);
++            fprintf(stderr, "[movies] %s frame %d at %d,%d-%d,%d%s\n", g_movies[r.movie].id,
++                    r.frame, s->x0, s->y0, s->x1, s->y1, r.seq == s->seq ? "" : " (late)");
+     }
+ }
+diff --git a/runner/src/movie_vk.h b/runner/src/movie_vk.h
+index a9a6a36..88bf609 100644
+--- a/runner/src/movie_vk.h
++++ b/runner/src/movie_vk.h
+@@ -18,6 +18,7 @@ typedef struct movie_vk {
+ static void movie_vk_free(saturn_vk_renderer *r)
+ {
+     movie_vk *m = r->movie_vk;
++    movie_replace_close();
+     if (!m) return;
+     if (m->map) vkUnmapMemory(r->device, m->staging_memory);
+     if (m->staging) vkDestroyBuffer(r->device, m->staging, NULL);
