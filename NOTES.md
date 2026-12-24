@@ -71,7 +71,7 @@ Translator tools: `export_chunk.py`, `check_batch.py`, `apply_tr.py`, `propagate
 - `kit/patch/apply.py <cue> <out>` reproduces the dev build byte for byte (verified with plain Python 3.12).
 - setup.ps1 = Baroque's (same pinned SaturnRecomp, patches, PGO, libchdr) + python in the MSYS2 package
   list + the English-disc step. Virus.exe = Baroque's launcher minus migration/disc repair, plus
-  english_current() and --repatch. Data folder: %LOCALAPPDATA%\Virus-SaturnRecomp (portable.txt = app folder).
+  english_current() and --repatch. Data folder: see "Data folder" at the end.
 
 - Clean-install test (2026-11-27, portable folder from the zip): MSYS2 + packages + PGO runtime build +
   English disc all OK; the English disc matched the dev build byte for byte. Found: current MSYS2 ships
@@ -194,3 +194,16 @@ Translator tools: `export_chunk.py`, `check_batch.py`, `apply_tr.py`, `propagate
   the d-pad moves the arrow, edge arrows turn), which the scripted pad did not manage.
 - Not subtitled: battle cries and chants (S01_*, S02_*, X01-X04, H01_AT3, J01_AT3/AT4/BR, D02_AT3), screams
   (S136_1, S138A-D, S314_1's end), S_UP3 and S344_1 (unclear, no box).
+
+## v0.1.8: data folder
+
+- Order in Virus.exe (find_data): RECOMPLAUNCHER_DATA (set by RecompLauncher and Quiver, `recompdata` in the app
+  folder), portable.txt, an existing `recompdata\game\game.toml` (Virus.exe started by hand in a launcher install),
+  %LOCALAPPDATA%\Virus-SaturnRecomp. prepare.ps1 gets the launcher's folder as -Data {data}.
+- RecompLauncher's rules (docs/DEVELOPERS.md, "Moving to {data}"): list only the new places, the same number of
+  `saves` entries in the same order (its copies are matched by position), and no code that copies old files over.
+  It copies the saves it has listed after every session, so older players restore from the Saves tab; portable.txt
+  players had no copies and must copy backup.bin by hand. Say so in the release notes.
+- GCC's profile file repeats the source path inside the profile folder. In out\runtime-build\profile it passed 260
+  characters once the data folder was longer than 77, which silently gives the slower standard build. setup.ps1 now
+  uses build\pgo: good up to 95.

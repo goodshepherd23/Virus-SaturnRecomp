@@ -8,7 +8,7 @@
 # Nothing from SaturnRecomp, the BIOS or the game is shipped in this kit.
 #
 # Run by Virus.exe when needed; safe to re-run. -Root is the app folder (the one with kit\). Your files
-# and everything setup downloads go in -Data (Virus.exe uses %LOCALAPPDATA%\Virus-SaturnRecomp).
+# and everything setup downloads go in -Data (RecompLauncher's data folder, or %LOCALAPPDATA%\Virus-SaturnRecomp).
 param(
     [Parameter(Mandatory = $true)][string]$Root,
     [string]$Data,
@@ -243,14 +243,18 @@ if ($runtimeOk) {
         Native { & "$mingw\glslc.exe" "$src\runner\shaders\$s" -O -o "$src\runner\shaders\$s.spv" }
         if ($LASTEXITCODE -ne 0) { Fail "Shader $s did not compile." }
     }
-    $pgoDir = "$src\out\runtime-build\profile\" + (($src -replace ':', '~') -replace '/', '\')
+    # GCC names the profile after the whole source path, inside this folder, so that path is in the file's
+    # path twice: keep the folder short, or a deep data folder passes Windows' 260 characters.
+    $pgoRoot = "$build\pgo"
+    if (Test-Path -LiteralPath $pgoRoot) { Remove-Item -LiteralPath $pgoRoot -Recurse -Force }
+    $pgoDir = "$pgoRoot\" + (($src -replace ':', '~') -replace '/', '\')
     New-Item -ItemType Directory -Force -Path $pgoDir | Out-Null
     foreach ($g in Get-ChildItem -LiteralPath "$kit\pgo" -Filter *.gcda) {
         Copy-Item -LiteralPath $g.FullName -Destination "$pgoDir\out#runtime-build#obj#$($g.Name)"
     }
     Push-Location $src
     try {
-        Native { & powershell -NoProfile -ExecutionPolicy Bypass -File "$src\tools\build_runtime.ps1" -Profile use 2>&1 | Out-Null }
+        Native { & powershell -NoProfile -ExecutionPolicy Bypass -File "$src\tools\build_runtime.ps1" -Profile use -ProfileDir $pgoRoot 2>&1 | Out-Null }
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath "$src\out\runtime-build\saturnwin.exe")) {
             Write-Host 'The optimized build did not match this compiler; building the standard version instead.' -ForegroundColor Yellow
             Remove-Item -LiteralPath "$src\out\runtime-build" -Recurse -Force -ErrorAction SilentlyContinue

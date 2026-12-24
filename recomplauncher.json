@@ -70,8 +70,8 @@
       "{input:bios}",
       "-Install",
       "{install}",
-      "-Local",
-      "{local}"
+      "-Data",
+      "{data}"
     ],
     "label": "Checking your discs and BIOS, building the runtime and making the English discs and cleaned-up movies (needs internet, about 20 minutes the first time)",
     "timeout": 3600,
@@ -91,11 +91,7 @@
       "format": "ini",
       "file": [
         {
-          "path": "{install}/settings.ini",
-          "if": "{install}/portable.txt"
-        },
-        {
-          "path": "{local}/Virus-SaturnRecomp/settings.ini"
+          "path": "{data}/settings.ini"
         }
       ]
     }
@@ -319,7 +315,7 @@
     }
   ],
   "saves": [
-    "{local}/Virus-SaturnRecomp/game/backup.bin",
-    "{local}/Virus-SaturnRecomp/settings.ini"
+    "{data}/game/backup.bin",
+    "{data}/settings.ini"
   ]
 }
