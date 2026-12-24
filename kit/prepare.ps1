@@ -5,14 +5,13 @@ param(
     [Parameter(Mandatory = $true)][string]$Disc,
     [Parameter(Mandatory = $true)][string]$Bios,
     [Parameter(Mandatory = $true)][string]$Install,
-    [Parameter(Mandatory = $true)][string]$Local
+    [Parameter(Mandatory = $true)][string]$Data
 )
 $ErrorActionPreference = 'Stop'
 function Progress($p, $t) { Write-Host ("progress {0} {1}" -f $p, $t) }
 function Fail($m) { [Console]::Error.WriteLine($m); exit 1 }
 
-# The same data folder Virus.exe uses: next to it when portable.txt exists.
-$Data = if (Test-Path -LiteralPath (Join-Path $Install 'portable.txt')) { $Install } else { Join-Path $Local 'Virus-SaturnRecomp' }
+# $Data is the launcher's {data} folder. Virus.exe gets the same one as RECOMPLAUNCHER_DATA.
 New-Item -ItemType Directory -Force -Path $Data | Out-Null
 
 Progress 0.02 'Checking the BIOS and disc'

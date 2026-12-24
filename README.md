@@ -83,7 +83,7 @@ in this kit is malicious: every script is plain text you can read, and every dow
 (MSYS2, SaturnRecomp, libchdr) or python.org and is checked against a fixed SHA-256 before use. Since v0.1.4
 setup no longer runs MSYS2's self-extracting `.exe` and no longer starts a hidden PowerShell window, which is
 what such detections react to. If yours still stops it, allow the app folder and
-`%LOCALAPPDATA%\Virus-SaturnRecomp` in the antivirus, run setup again, and please report it (with the
+the data folder (see "Where your files live") in the antivirus, run setup again, and please report it (with the
 antivirus name and the detection name) so it can be reported to the vendor as a false positive.
 
 ## Controls
@@ -101,9 +101,20 @@ fullscreen; turn that off in F1 or with `Fullscreen=0` in `settings.ini`.
 
 ## Where your files live
 
-Everything personal is in `%LOCALAPPDATA%\Virus-SaturnRecomp`: `bios\`, `game\backup.bin` (your saves),
-`settings.ini`, `english\` (the English disc made from yours) and the build cache. Updating the app folder
-leaves it alone. Put an empty `portable.txt` next to `Virus.exe` to keep everything in the app folder instead.
+Everything the game makes is in one data folder: `bios\`, `game\backup.bin` (your saves), `settings.ini`,
+`english\` (the English disc made from yours), `movies\` and the build cache. Updates leave it alone.
+
+- **From RecompLauncher:** `recompdata` inside the game's folder. The launcher moves it with the game to another
+  drive, backs up your saves from it, and removes it with the game. `portable.txt` makes no difference here.
+- **By hand:** `%LOCALAPPDATA%\Virus-SaturnRecomp`, or the app folder itself with an empty `portable.txt` next to
+  `Virus.exe`. In a folder the launcher has set up, `Virus.exe` uses the launcher's `recompdata`.
+
+**Coming from v0.1.7 or older in RecompLauncher:** those versions kept everything in
+`%LOCALAPPDATA%\Virus-SaturnRecomp`. After updating, setup runs in full once more in the new place, and the game
+starts without your saves. Restore them in the game's Saves tab, or close the game and copy `game\backup.bin` and
+`settings.ini` from the old folder (from the game's folder, if you used `portable.txt`) to the same places in
+`recompdata`. Once your save loads you can delete the old `%LOCALAPPDATA%\Virus-SaturnRecomp`; move out any disc or
+BIOS files of your own first.
 
 ## Known limits
 

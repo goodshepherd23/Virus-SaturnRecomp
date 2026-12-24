@@ -3,6 +3,8 @@
  * Adapted from the Baroque kit launcher. Player data (saves, settings, the BIOS copy, the English disc
  * made from the player's own disc) and the build cache live in %LOCALAPPDATA%\Virus-SaturnRecomp; a file
  * named portable.txt beside Virus.exe keeps everything in the app folder instead.
+ * RecompLauncher names its own folder for all of it in RECOMPLAUNCHER_DATA
+ * (recompdata\ in the app folder), which wins over both.
  *
  * 1. Runs kit\setup.ps1 when the runtime has not been built for this runtime version, the BIOS or the
  *    English disc is missing, or the English disc was made by an older patch version.
@@ -64,8 +66,19 @@ static void fail(const wchar_t *msg) { note(msg); if (!quiet) MessageBoxW(NULL, 
 /* ---------------------------------------------------------- data folder */
 static void find_data(void) {
     wchar_t p[PATHMAX], local[PATHMAX];
+    DWORD n = GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", data, PATHMAX);
+    if (n && n < PATHMAX) {
+        for (wchar_t *c = data; *c; c++) if (*c == L'/') *c = L'\\';
+        for (n = wcslen(data); n > 3 && data[n - 1] == L'\\'; ) data[--n] = 0;   /* "...\" would escape setup's quote */
+        CreateDirectoryW(data, NULL);
+        return;
+    }
     swprintf(p, PATHMAX, L"%ls\\portable.txt", root);
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, PATHMAX);
+    if (!is_file(p)) {   /* started by hand in a folder the launcher set up: same saves as from the launcher */
+        swprintf(data, PATHMAX, L"%ls\\recompdata", root);
+        if (exists(L"game\\game.toml")) return;
+    }
+    n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, PATHMAX);
     if (is_file(p) || !n || n >= PATHMAX) { wcscpy(data, root); return; }
     swprintf(data, PATHMAX, L"%ls\\Virus-SaturnRecomp", local);
     if (!CreateDirectoryW(data, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) wcscpy(data, root);
