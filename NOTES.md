@@ -195,7 +195,7 @@ Translator tools: `export_chunk.py`, `check_batch.py`, `apply_tr.py`, `propagate
 - Not subtitled: battle cries and chants (S01_*, S02_*, X01-X04, H01_AT3, J01_AT3/AT4/BR, D02_AT3), screams
   (S136_1, S138A-D, S314_1's end), S_UP3 and S344_1 (unclear, no box).
 
-## Data folder (after v0.1.7, unreleased)
+## v0.1.8: data folder
 
 - Order in Virus.exe (find_data): RECOMPLAUNCHER_DATA (set by RecompLauncher and Quiver, `recompdata` in the app
   folder), portable.txt, an existing `recompdata\game\game.toml` (Virus.exe started by hand in a launcher install),
