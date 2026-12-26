@@ -4,7 +4,8 @@
  * made from the player's own disc) and the build cache live in %LOCALAPPDATA%\Virus-SaturnRecomp; a file
  * named portable.txt beside Virus.exe keeps everything in the app folder instead.
  * RecompLauncher names its own folder for all of it in RECOMPLAUNCHER_DATA
- * (recompdata\ in the app folder), which wins over both.
+ * (recompdata\ in the app folder), which wins over both. On Linux its setup
+ * (prepare-linux.sh) fills that folder, and this program runs through Proton.
  *
  * 1. Runs kit\setup.ps1 when the runtime has not been built for this runtime version, the BIOS or the
  *    English disc is missing, or the English disc was made by an older patch version.
@@ -102,6 +103,24 @@ static int english_current(void) {   /* the English disc exists and was made by 
     int ok = fwscanf(f, L"%63ls", v) == 1 && !wcscmp(v, PATCH_VERSION);
     fclose(f);
     return ok && exists(L"english\\Virus (English).cue");
+}
+
+/* Wine and Proton ship a powershell.exe that does nothing and returns 0, which
+ * looks like a finished setup. Ask for a particular exit code to tell it from
+ * the real one. Called before setup changes or deletes anything. */
+static int powershell_works(void) {
+    wchar_t cmd[] = L"powershell.exe -NoProfile -NonInteractive -Command \"exit 42\"";
+    STARTUPINFOW si = {0}; PROCESS_INFORMATION pi = {0}; si.cb = sizeof si;
+    DWORD code = 0;
+    if (CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, root, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        GetExitCodeProcess(pi.hProcess, &code); CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    }
+    if (code == 42) return 1;
+    fail(L"Setup needs Windows PowerShell, which is missing or does not work here.\n\n"
+         L"On Linux, use the Linux download and run its setup: prepare-linux.sh, or "
+         L"Set Up in RecompLauncher. The steps are in README.md, under Linux.");
+    return 0;
 }
 
 static int run_setup(const wchar_t *extra) {
@@ -288,16 +307,19 @@ int WINAPI wWinMain(HINSTANCE a, HINSTANCE b, PWSTR args, int show) {
     }
     restore_power();   /* repair anything a killed launcher left behind */
 
-    if (wcsstr(args, L"--rebuild")) { if (!run_setup(L"-Rebuild")) return 1; }
-    else if (wcsstr(args, L"--repatch")) { if (!run_setup(L"-Repatch")) return 1; }
-    else if (wcsstr(args, L"--setup")) {
+    int rebuild = wcsstr(args, L"--rebuild") != NULL, repatch = wcsstr(args, L"--repatch") != NULL;
+    int setup = wcsstr(args, L"--setup") != NULL;
+    int needed = !runtime_current() || !english_current() || !exists(L"bios\\saturn.bin") || !exists(L"game\\game.toml");
+    if ((rebuild || repatch || setup || needed) && !powershell_works()) return 1;
+
+    if (rebuild) { if (!run_setup(L"-Rebuild")) return 1; }
+    else if (repatch) { if (!run_setup(L"-Repatch")) return 1; }
+    else if (setup) {
         wchar_t p[PATHMAX]; path(p, L"game\\game.toml"); DeleteFileW(p);
         path(p, L"bios\\saturn.bin"); DeleteFileW(p);
         path(p, L"english\\.patch-version"); DeleteFileW(p);   /* asks for the disc again */
         if (!run_setup(L"")) return 1;
     }
-    else if (!runtime_current() || !english_current() || !exists(L"bios\\saturn.bin") || !exists(L"game\\game.toml")) {
-        if (!run_setup(L"")) return 1;
-    }
+    else if (needed) { if (!run_setup(L"")) return 1; }
     return play();
 }

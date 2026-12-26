@@ -207,3 +207,16 @@ Translator tools: `export_chunk.py`, `check_batch.py`, `apply_tr.py`, `propagate
 - GCC's profile file repeats the source path inside the profile folder. In out\runtime-build\profile it passed 260
   characters once the data folder was longer than 77, which silently gives the slower standard build. setup.ps1 now
   uses build\pgo: good up to 95.
+
+## Linux package (2026-12-26, for v0.1.9)
+- Issues #9 and #10: under Wine/Proton powershell.exe is a placeholder that does nothing and returns 0, so setup "worked"
+  and Virus.exe then exited 1. The launcher and prepare-virus.cmd now ask PowerShell for exit code 42 first.
+- kit/setup_linux.py is Baroque's (same pinned downloads, compiler and flags) with Virus's discs, game.toml and movies.
+  It builds natively and runs kit/patch/apply.py; its English discs are byte-identical to setup.ps1's.
+- Raise kit/runtime-version-linux.txt whenever kit/runtime-version.txt goes up, or for a Linux-only runtime fix.
+- kit/pgo-linux: when sh2_interp.c, m68k.c, scsp.c or scsp_dsp.c change, record it again with this package's own GCC. In a
+  copy of the kit change `use` in setup_linux.py to ['-fprofile-generate=' + pgo], drop the copyfile line below it, add
+  '-lgcov' to the link, run setup, play the opening under Wine, then copy out/pgo/*.gcda under their plain names.
+- Objects must be compiled with relative paths (out/obj/...): GCC identifies private functions in a profile by the
+  object path as given. With full paths (Baroque v0.1.15) the profile fits only the folder it was recorded in and 53
+  functions silently lose it. After a build in another folder, `grep -c missing-profile setup.log` must say 0.

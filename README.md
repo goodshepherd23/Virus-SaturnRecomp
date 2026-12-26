@@ -75,6 +75,29 @@ settings.
 Setup skips the disc question when it finds a `.cue` in a `disc` folder next to `Virus.exe` or in the data
 folder.
 
+### Linux (Proton or Wine)
+
+From v0.1.9 there is a Linux download, `Virus-SaturnRecomp-v<version>-linux-x64.tar.gz`. Its setup builds the same
+game without PowerShell, and `Virus.exe` then runs through Proton or Wine.
+
+- **RecompLauncher:** install the Linux build and run its setup. If you already have the Windows build, open the
+  game's settings, choose **Change Build...** and pick the Linux one; updating alone keeps the Windows build.
+- **By hand:** extract the download and run its setup, then start `Virus.exe` with Proton or Wine. Leave out
+  `--disc2` and `--disc3` if you only have disc 1.
+
+  ```
+  ./prepare-linux.sh --disc /path/to/disc1.cue --disc2 /path/to/disc2.cue --disc3 /path/to/disc3.cue --bios /path/to/saturn-bios.bin
+  ```
+
+It needs a 64-bit Intel or AMD PC, glibc 2.34 or newer (Ubuntu 22.04, Debian 12, SteamOS or later) and Python 3.8
+or newer; no root and no compiler. The cleaned-up movies are made with your system's `ffmpeg`. Without it the game
+shows its own movies; install `ffmpeg` and run the setup again to add them. Add `--rebuild` to build the runtime
+again, or `--repatch` to remake the English discs.
+
+The Windows download cannot set itself up on Linux: Wine and Proton only have a placeholder for PowerShell, which
+does nothing and reports success. Up to v0.1.8 setup then looked finished and the game closed at once with code 1.
+The author tests the Linux setup on Ubuntu with Wine, not with Proton.
+
 ## If your antivirus stops setup
 
 Setup downloads build tools and compiles the runtime on your PC, which some antivirus programs' behaviour
@@ -108,6 +131,7 @@ Everything the game makes is in one data folder: `bios\`, `game\backup.bin` (you
   drive, backs up your saves from it, and removes it with the game. `portable.txt` makes no difference here.
 - **By hand:** `%LOCALAPPDATA%\Virus-SaturnRecomp`, or the app folder itself with an empty `portable.txt` next to
   `Virus.exe`. In a folder the launcher has set up, `Virus.exe` uses the launcher's `recompdata`.
+- **`prepare-linux.sh` by hand:** the app folder itself (it adds `portable.txt` there, which `Virus.exe` looks for).
 
 **Coming from v0.1.7 or older in RecompLauncher:** those versions kept everything in
 `%LOCALAPPDATA%\Virus-SaturnRecomp`. After updating, setup runs in full once more in the new place, and the game
@@ -152,7 +176,8 @@ The two CPUs of the Saturn spend much of this game waiting for each other. `kit\
 lets the runtime jump over two such wait loops to the end of the current time slice, only when nothing can end the
 wait before then, so the game sees exactly the same machine for far less work. `0013-movie-worker-thread.patch`
 moves finding and decoding the cleaned movie pictures off the game's thread. `kit\pgo` holds the compiler profile
-that goes with these patches; it has to be made again when the CPU code changes.
+that goes with these patches (`kit/pgo-linux` for the Linux download's compiler); it has to be made again when
+the CPU code changes. The Linux download has `prepare-linux.sh` and `kit/setup_linux.py` in place of `kit\setup.ps1`.
 
 Disc changes are `kit\patches\0010-disc-swap.patch`: every disc is opened at start, and a swap opens the tray,
 puts the other disc in and spins it up, as a player swapping discs by hand would. The game's own "Please insert

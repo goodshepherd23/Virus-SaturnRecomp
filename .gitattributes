@@ -1,0 +1,6 @@
+*.patch -text
+kit/libchdr.sha256 text eol=lf
+*.sh text eol=lf
+kit/setup_linux.py text eol=lf
+tools/package_linux.py text eol=lf
+*.gcda binary
