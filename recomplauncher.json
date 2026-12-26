@@ -61,7 +61,8 @@
   ],
   "prepare": {
     "program": [
-      "prepare-virus.cmd"
+      "prepare-virus.cmd",
+      "prepare-linux.sh"
     ],
     "args": [
       "-Disc",
