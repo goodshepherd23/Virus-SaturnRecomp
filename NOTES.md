@@ -220,3 +220,13 @@ Translator tools: `export_chunk.py`, `check_batch.py`, `apply_tr.py`, `propagate
 - Objects must be compiled with relative paths (out/obj/...): GCC identifies private functions in a profile by the
   object path as given. With full paths (Baroque v0.1.15) the profile fits only the folder it was recorded in and 53
   functions silently lose it. After a build in another folder, `grep -c missing-profile setup.log` must say 0.
+
+## Setup stuck at 10% (2026-12-28, store report on v0.1.9)
+- prepare.ps1 printed "progress 0.1" once and nothing until the end, so every stall (or slow download) looked like 10%.
+  setup.ps1 now prints a progress line per stage when prepare.ps1 passes -LauncherProgress.
+- One stall reproduced: MSYS2's first start (etc/post-install/07-pacman-key.post) runs `pacman-key --refresh-keys`. A key
+  server that accepts the connection and never answers holds it with no time limit, and setup hid the output. setup.ps1
+  removes that line before the first start. The report had no log, so this is the likely cause, not a proven one.
+- To test: in a fresh MSYS2 set KEYSERVER='hkp://127.0.0.1:<port>' in usr/bin/pacman-key and listen there silently. A
+  second start after killing the first gets past it (the keyring folder already exists).
+- RecompLauncher's schema has no prepare.timeout, so ours was removed: nothing outside setup.ps1 can be counted on to stop it.

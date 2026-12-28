@@ -17,7 +17,8 @@ param(
     [string]$Disc3,
     [string]$Bios,
     [switch]$Rebuild,
-    [switch]$Repatch
+    [switch]$Repatch,
+    [switch]$LauncherProgress   # prepare.ps1: also print RecompLauncher's "progress <0-1> <text>" lines
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -60,6 +61,8 @@ New-Item -ItemType Directory -Force -Path $tools, $build, $runtime, $game, "$Dat
 Start-Transcript -LiteralPath "$Data\setup.log" -Force | Out-Null
 
 function Step([string]$m) { Write-Host ''; Write-Host "== $m" -ForegroundColor Cyan }
+# How far along setup is, for RecompLauncher. ("$at" always writes a decimal point; -f would follow the PC's language.)
+function Progress([double]$at, [string]$m) { if ($LauncherProgress) { Write-Host "progress $at $m" } }
 function Native([scriptblock]$b) { $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'; try { & $b } finally { $ErrorActionPreference = $old } }
 function Fail([string]$m) { Write-Host ''; Write-Host "SETUP FAILED: $m" -ForegroundColor Red; Stop-Transcript | Out-Null; exit 1 }
 
@@ -137,6 +140,7 @@ if (-not $runtimeOk -or -not (Test-Path -LiteralPath $python) -or -not (Test-Pat
     if (-not (Test-Path -LiteralPath $bash)) {
         $txz = "$tools\msys2-base.tar.xz"; $pyzip = "$tools\python-embed.zip"; $pyembed = "$tools\python-embed"
         Write-Host 'Downloading MSYS2 2026-09-27...'
+        Progress 0.1 'Downloading the build tools'
         Invoke-WebRequest $MsysUrl -OutFile $txz -UseBasicParsing
         if ((Get-FileHash -LiteralPath $txz -Algorithm SHA256).Hash -ne $MsysSha256) { Remove-Item -LiteralPath $txz; Fail 'MSYS2 download failed its checksum.' }
         Write-Host 'Downloading Python (embeddable, from python.org) to unpack it...'
@@ -145,6 +149,7 @@ if (-not $runtimeOk -or -not (Test-Path -LiteralPath $python) -or -not (Test-Pat
         if (Test-Path -LiteralPath $pyembed) { Remove-Item -LiteralPath $pyembed -Recurse -Force }
         Expand-Archive -LiteralPath $pyzip -DestinationPath $pyembed
         Write-Host 'Unpacking MSYS2...'
+        Progress 0.13 'Unpacking the build tools'
         # Unpack beside tools\msys64 and move it into place only when complete, so an interrupted unpack
         # (closed window, full disk) is redone next time instead of passing the bash.exe check half-made.
         $unpack = "$tools\msys64.unpack"
@@ -160,9 +165,20 @@ if (-not $runtimeOk -or -not (Test-Path -LiteralPath $python) -or -not (Test-Pat
         if (-not (Test-Path -LiteralPath $bash)) { Fail 'MSYS2 did not unpack.' }
     }
     Write-Host 'Installing the compiler, libraries and Python (this is the slow part)...'
-    Native { & $bash -lc 'true' 2>&1 | Out-Null }
+    # On its first start MSYS2 makes its package keyring, then asks a public key server to refresh each key, with no
+    # time limit: a server that accepts the connection and stays silent held setup here for good. The keys that come
+    # with MSYS2, and later with its keyring package, are enough to check the packages, so leave the refresh out.
+    $keyPost = "$msys\etc\post-install\07-pacman-key.post"
+    if (Test-Path -LiteralPath $keyPost) {
+        $post = [IO.File]::ReadAllText($keyPost)
+        [IO.File]::WriteAllText($keyPost, ($post -replace '(?m)^[^\n]*pacman-key --refresh-keys[^\n]*\n', ''))
+    }
+    Progress 0.18 'Starting the build tools for the first time'
+    Native { & $bash -lc 'true' 2>&1 | ForEach-Object { "$_" } }
+    Progress 0.2 'Updating the build tools (download)'
     Native { & $bash -lc 'pacman -Syu --noconfirm' 2>&1 | Out-Null }
     Native { & $bash -lc 'pacman -Syu --noconfirm' 2>&1 | Out-Null }
+    Progress 0.3 'Installing the compiler (large download, the slowest part)'
     Native { & $bash -lc "pacman -S --needed --noconfirm $Packages" 2>&1 | Select-Object -Last 3 | ForEach-Object { "$_" } }
     foreach ($exe in 'gcc.exe', 'glslc.exe', 'SDL2.dll', 'python.exe') { if (-not (Test-Path -LiteralPath "$mingw\$exe")) { Fail "The build tools are missing $exe." } }
     Set-Content -LiteralPath $marker -Value $Packages
@@ -173,6 +189,7 @@ if ($runtimeOk) {
     Step 'The runtime is already built for this version.'
 } else {
     Step "SaturnRecomp source ($($SaturnCommit.Substring(0, 7)), from github.com/sonsegajp/SaturnRecomp)"
+    Progress 0.5 'Downloading the runtime source'
     $zip = "$build\SaturnRecomp.zip"; $tmp = "$build\extract"
     Write-Host 'Downloading...'
     Invoke-WebRequest $SaturnZip -OutFile $zip -UseBasicParsing
@@ -237,6 +254,7 @@ if ($runtimeOk) {
     Copy-Item -LiteralPath $plm -Destination "$src\external\pl_mpeg\pl_mpeg.h" -Force
 
     Step 'Building the runtime (a few minutes)'
+    Progress 0.55 'Building the runtime'
     $env:PATH = "$mingw;$env:PATH"
     $env:SATURN_MINGW_BIN = $mingw
     foreach ($s in 'vdp1.comp', 'vdp2.comp', 'postprocess.comp', 'game_overlay.vert', 'game_overlay.frag') {
@@ -298,6 +316,7 @@ Write-Host ('Runtime DLLs: ' + ((Get-ChildItem -LiteralPath $runtime -Filter *.d
 # ---------------------------------------------------------------- English disc
 if (-not $haveEnglish -or $Repatch -or $Disc) {
     Step 'Making the English disc from your disc (about a minute; needs ~550 MB free)'
+    Progress 0.75 'Making the English disc'
     New-Item -ItemType Directory -Force -Path $english | Out-Null
     Remove-Item -LiteralPath $stampPatch -ErrorAction SilentlyContinue
     $env:PYTHONUTF8 = '1'
@@ -334,6 +353,7 @@ foreach ($n in 2, 3) {
     if ($given -and ($explicit -or -not $fresh -or $Repatch)) {
         try { Test-VirusCue $given $n } catch { Fail $_.Exception.Message }
         Step "Making English disc $n from your disc $n (about a minute; needs ~650 MB free)"
+        Progress 0.8 "Making English disc $n"
         Remove-Item -LiteralPath $stampN -ErrorAction SilentlyContinue
         $env:PYTHONUTF8 = '1'
         Native { & $python -X utf8 "$kit\patch\apply.py" $given $english 2>&1 | ForEach-Object { "$_" } }
@@ -368,6 +388,7 @@ try {
         Step 'The cleaned-up movies are already made.'
     } else {
         Step 'Cleaning up the movies (MPEG-1, about 2 to 3 minutes per disc the first time; about 850 MB for all three discs)'
+        Progress 0.85 'Cleaning up the movies'
         $ffmpeg = "$mingw\ffmpeg.exe"
         $ffMarker = "$tools\.packages-movies"
         if (-not (Test-Path -LiteralPath $ffmpeg) -or (Read-Marker $ffMarker) -ne $MoviePackages) {
