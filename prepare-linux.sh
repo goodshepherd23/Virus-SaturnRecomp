@@ -1,8 +1,7 @@
 #!/bin/sh
-# Setup for Linux. RecompLauncher runs this (see recomplauncher.json); to run it yourself:
-#   ./prepare-linux.sh --disc /path/to/disc1.cue --disc2 /path/to/disc2.cue --disc3 /path/to/disc3.cue --bios /path/to/saturn-bios.bin
-# then start Virus.exe with Proton or Wine. Needs Python 3.8 or newer and glibc 2.34 or newer.
-# (Keep "virus" out of this file's name: RecompLauncher would take it for the Linux Virus.exe and Play it.)
+# Setup for Linux. RecompLauncher runs this (see recomplauncher.json). To run it yourself, see "Linux" in README.md.
+# Needs Python 3.8 or newer and glibc 2.34 or newer.
+# Do not put the game's title in this file's name: RecompLauncher would take it for the game and Play it.
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
 if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))'; then
     echo "Setup needs Python 3.8 or newer. Install python3 with your system's package manager, then try again."
