@@ -8,7 +8,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Data
 )
 $ErrorActionPreference = 'Stop'
-function Progress($p, $t) { Write-Host ("progress {0} {1}" -f $p, $t) }
+function Progress($p, $t) { Write-Host "progress $p $t" }
 function Fail($m) { [Console]::Error.WriteLine($m); exit 1 }
 
 # $Data is the launcher's {data} folder. Virus.exe gets the same one as RECOMPLAUNCHER_DATA.
@@ -37,7 +37,7 @@ foreach ($n in 2, 3) {
 Progress 0.1 'Building the runtime and making the English discs (this takes a while the first time)'
 # Run setup.ps1 in this PowerShell rather than starting a second, hidden one.
 $global:LASTEXITCODE = 0
-& (Join-Path $Install 'kit\setup.ps1') -Root $Install -Data $Data -Disc $Disc -Bios $Bios @more
+& (Join-Path $Install 'kit\setup.ps1') -Root $Install -Data $Data -Disc $Disc -Bios $Bios -LauncherProgress @more
 if ($LASTEXITCODE -ne 0) { Fail "Setup failed (exit $LASTEXITCODE). See setup.log in $Data." }
 Progress 1 'Ready'
 exit 0
