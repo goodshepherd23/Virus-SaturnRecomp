@@ -64,7 +64,10 @@ Translator tools: `export_chunk.py`, `check_batch.py`, `apply_tr.py`, `propagate
 ## Kit (dist\Virus-SaturnRecomp-v0.1.0-windows-x64.zip)
 - Public repo: https://github.com/goodshepherd23/Virus-SaturnRecomp (kit sources only; .gitignore keeps out
   bios/, game/, out/, work/, runtime/, dist/, script/). v0.1.0 released 2026-11-28 with the zip.
-- Release steps: `py -3.14 tools/export_kit.py` (writes kit/patch), then `powershell -File tools\package.ps1`.
+- Release steps: `py -3.14 tools/export_kit.py` (writes kit/patch), commit, bump
+  kit\kit-version.txt and push the tag vX.Y.Z. GitHub Actions (.github/workflows/release.yml) runs tools\package.ps1
+  with the pinned llvm-mingw and makes a draft release. Scan both draft files on VirusTotal before publishing:
+  RecompLauncher holds an update when 3 or more engines flag any file (v0.1.10's Linux download had 6 of 74).
   Bump kit\patch-version.txt whenever the translation changes so installed copies remake their English disc.
 - kit/patch ships English by (file, offset, crc32 of the Japanese line), speaker names keyed by crc32, the
   "Infec"/"tion" card glyphs and the stdlib-only tools. No Japanese text or game data (package.ps1 checks).
